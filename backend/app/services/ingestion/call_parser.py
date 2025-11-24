@@ -1,13 +1,24 @@
 import json
 from sqlalchemy.orm import Session
+
 from app.db import models
 from app.services.crypto.aes_decryptor import decrypt_bytes
 from app.services.ingestion.metadata_extractor import normalize_timestamp
+from app.services.evidence.evidence_engine import save_evidence
 
 
-def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
+def parse_calls_json(
+    db: Session,
+    file_bytes: bytes,
+    filename: str,
+    user_id: int,
+    ufdr_id: int
+):
     decrypted = decrypt_bytes(file_bytes)
     raw = json.loads(decrypted.decode("utf-8"))
+
+    ufdr = db.query(models.UFDRFile).filter(models.UFDRFile.id == ufdr_id).first()
+    case_id = ufdr.case_id if ufdr else None
 
     for row in raw:
         if row.get("source") != "call_logs.xml":
@@ -23,6 +34,20 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
             duration_seconds=int(data.get("Duration") or 0),
             call_type=data.get("Type"),
         )
+
         db.add(call)
+        db.flush()
+
+        # ✅ Detect threats from call type or metadata
+        if case_id:
+            threat_text = f"{call.call_type} {call.caller} {call.callee}"
+
+            save_evidence(
+                db=db,
+                ufdr_id=ufdr_id,
+                case_id=case_id,
+                message_id=None,
+                text=threat_text
+            )
 
     db.commit()

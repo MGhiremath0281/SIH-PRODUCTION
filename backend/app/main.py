@@ -14,6 +14,8 @@ from app.api.v1 import (
 )
 
 from app.api.v1 import case_charts
+from app.api.v1 import evidence_routes
+from app.api.v1 import alerts_routes
 
 models.Base.metadata.create_all(bind=engine)
 
@@ -34,6 +36,12 @@ app.include_router(reporting_routes.router, prefix=f"{settings.API_V1_PREFIX}/re
 app.include_router(case_routes.router, prefix=f"{settings.API_V1_PREFIX}/cases")
 app.include_router(case_dashboard.router, prefix=f"{settings.API_V1_PREFIX}")
 app.include_router(case_charts.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Charts"])
+app.include_router(
+    evidence_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}",
+    tags=["Evidence"]
+)
+app.include_router(alerts_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Live Alerts"])
 
 @app.get("/")
 def read_root():

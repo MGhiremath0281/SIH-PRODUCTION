@@ -162,3 +162,42 @@ class AuditLog(Base):
     details = Column(Text)
 
     user = relationship("User", back_populates="audit_logs")
+
+class Evidence(Base):
+    __tablename__ = "evidence"
+
+    id = Column(Integer, primary_key=True)
+    case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"))
+    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
+
+    source_type = Column(String(50))   # chat / call / media
+    source_id = Column(Integer)
+
+    keyword = Column(String(255))
+    risk_level = Column(String(50))  # LOW / MEDIUM / HIGH / CRITICAL
+
+    snippet = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class EvidenceFlag(Base):
+    __tablename__ = "evidence_flags"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
+    case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"))
+    message_id = Column(Integer, ForeignKey("chat_messages.id", ondelete="SET NULL"))
+
+    keyword = Column(String(255), nullable=False)
+    threat_level = Column(String(50), nullable=False)
+    context = Column(Text)
+    detected_at = Column(DateTime, default=datetime.utcnow)
+
+class LiveAlert(Base):
+    __tablename__ = "live_alerts"
+
+    id = Column(Integer, primary_key=True)
+    case_id = Column(Integer, ForeignKey("cases.id"))
+    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id"))
+    alert_type = Column(String(100))
+    message = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
