@@ -1,0 +1,144 @@
+[
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Manufacturer",
+      "_text": "Samsung"
+    },
+    "extracted_at": "2025-11-24T14:42:18.965275"
+  },
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Model",
+      "_text": "Galaxy S21"
+    },
+    "extracted_at": "2025-11-24T14:42:18.965275"
+  },
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "OS",
+      "_text": "Android 14"
+    },
+    "extracted_at": "2025-11-24T14:42:18.965275"
+  },
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "IMEI",
+      "_text": "357894561234560"
+    },
+    "extracted_at": "2025-11-24T14:42:18.965275"
+  },
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "SerialNumber",
+      "_text": "R58N12XXXXX"
+    },
+    "extracted_at": "2025-11-24T14:42:18.965275"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "CaseID",
+      "_text": "CASE-IND-9912"
+    },
+    "extracted_at": "2025-11-24T14:42:18.967650"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Examiner",
+      "_text": "Nitish Kumar"
+    },
+    "extracted_at": "2025-11-24T14:42:18.967650"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Tool",
+      "_text": "Cellebrite UFED"
+    },
+    "extracted_at": "2025-11-24T14:42:18.967650"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "ToolVersion",
+      "_text": "7.65.2"
+    },
+    "extracted_at": "2025-11-24T14:42:18.967650"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "ExtractionDate",
+      "_text": "2025-11-23T10:00:00Z"
+    },
+    "extracted_at": "2025-11-24T14:42:18.967650"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Message",
+      "id": "1",
+      "App": {
+        "_tag": "App",
+        "_text": "SMS"
+      },
+      "Timestamp": {
+        "_tag": "Timestamp",
+        "_text": "2025-11-21T18:44:10Z"
+      },
+      "Sender": {
+        "_tag": "Sender",
+        "_text": "+919876543210"
+      },
+      "Receiver": {
+        "_tag": "Receiver",
+        "_text": "+918887776655"
+      },
+      "Content": {
+        "_tag": "Content",
+        "_text": "We need a weapon tonight"
+      }
+    },
+    "extracted_at": "2025-11-24T14:42:19.010406"
+  },
+  {
+    "source": "media_metadata.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Image",
+      "id": "img_001.jpg",
+      "Timestamp": {
+        "_tag": "Timestamp",
+        "_text": "2025-11-20T18:30:00Z"
+      },
+      "GPS": {
+        "_tag": "GPS",
+        "Latitude": "12.9716",
+        "Longitude": "77.5946"
+      },
+      "Camera": {
+        "_tag": "Camera",
+        "Make": "Samsung",
+        "Model": "S22 Ultra"
+      }
+    },
+    "extracted_at": "2025-11-24T14:42:19.017502"
+  }
+]

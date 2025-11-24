@@ -1,0 +1,337 @@
+[
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Manufacturer",
+      "_text": "Samsung"
+    },
+    "extracted_at": "2025-11-24T14:47:07.008090"
+  },
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Model",
+      "_text": "Galaxy S21"
+    },
+    "extracted_at": "2025-11-24T14:47:07.008090"
+  },
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "OS",
+      "_text": "Android 14"
+    },
+    "extracted_at": "2025-11-24T14:47:07.008090"
+  },
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "IMEI",
+      "_text": "357894561234560"
+    },
+    "extracted_at": "2025-11-24T14:47:07.008090"
+  },
+  {
+    "source": "device_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "SerialNumber",
+      "_text": "R58N12XXXXX"
+    },
+    "extracted_at": "2025-11-24T14:47:07.008090"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "CaseID",
+      "_text": "CASE-IND-9912"
+    },
+    "extracted_at": "2025-11-24T14:47:07.011646"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Examiner",
+      "_text": "Nitish Kumar"
+    },
+    "extracted_at": "2025-11-24T14:47:07.011646"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Tool",
+      "_text": "Cellebrite UFED"
+    },
+    "extracted_at": "2025-11-24T14:47:07.011646"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "ToolVersion",
+      "_text": "7.65.2"
+    },
+    "extracted_at": "2025-11-24T14:47:07.011646"
+  },
+  {
+    "source": "extraction_info.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "ExtractionDate",
+      "_text": "2025-11-23T10:00:00Z"
+    },
+    "extracted_at": "2025-11-24T14:47:07.011646"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "1",
+      "sender": "U001",
+      "receiver": "U002",
+      "timestamp": "2025-11-21T18:44:10Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "Meeting is scheduled for tonight.",
+      "raw": {
+        "Timestamp": "2025-11-21T18:44:10Z",
+        "Sender": "U001",
+        "Receiver": "U002",
+        "Type": "text",
+        "Content": "Meeting is scheduled for tonight.",
+        "Status": "Delivered"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "2",
+      "sender": "U002",
+      "receiver": "U001",
+      "timestamp": "2025-11-21T18:45:15Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "Understood. Will arrive on time.",
+      "raw": {
+        "Timestamp": "2025-11-21T18:45:15Z",
+        "Sender": "U002",
+        "Receiver": "U001",
+        "Type": "text",
+        "Content": "Understood. Will arrive on time.",
+        "Status": "Read"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "3",
+      "sender": "U001",
+      "receiver": "U002",
+      "timestamp": "2025-11-21T18:47:00Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "Make sure the documents are ready.",
+      "raw": {
+        "Timestamp": "2025-11-21T18:47:00Z",
+        "Sender": "U001",
+        "Receiver": "U002",
+        "Type": "text",
+        "Content": "Make sure the documents are ready.",
+        "Status": "Delivered"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "4",
+      "sender": "U002",
+      "receiver": "U001",
+      "timestamp": "2025-11-21T19:00:00Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "All files are prepared and secured.",
+      "raw": {
+        "Timestamp": "2025-11-21T19:00:00Z",
+        "Sender": "U002",
+        "Receiver": "U001",
+        "Type": "text",
+        "Content": "All files are prepared and secured.",
+        "Status": "Read"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "5",
+      "sender": "U001",
+      "receiver": "U002",
+      "timestamp": "2025-11-21T19:10:00Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "Proceed according to the plan.",
+      "raw": {
+        "Timestamp": "2025-11-21T19:10:00Z",
+        "Sender": "U001",
+        "Receiver": "U002",
+        "Type": "text",
+        "Content": "Proceed according to the plan.",
+        "Status": "Delivered"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "6",
+      "sender": "U002",
+      "receiver": "U001",
+      "timestamp": "2025-11-21T19:15:00Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "Acknowledged.",
+      "raw": {
+        "Timestamp": "2025-11-21T19:15:00Z",
+        "Sender": "U002",
+        "Receiver": "U001",
+        "Type": "text",
+        "Content": "Acknowledged.",
+        "Status": "Read"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "1",
+      "sender": "U003",
+      "receiver": "U004",
+      "timestamp": "2025-11-22T08:00:00Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "Data backup completed.",
+      "raw": {
+        "Timestamp": "2025-11-22T08:00:00Z",
+        "Sender": "U003",
+        "Receiver": "U004",
+        "Type": "text",
+        "Content": "Data backup completed.",
+        "Status": "Delivered"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "2",
+      "sender": "U004",
+      "receiver": "U003",
+      "timestamp": "2025-11-22T08:05:00Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "Verify integrity checks.",
+      "raw": {
+        "Timestamp": "2025-11-22T08:05:00Z",
+        "Sender": "U004",
+        "Receiver": "U003",
+        "Type": "text",
+        "Content": "Verify integrity checks.",
+        "Status": "Read"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "id": "3",
+      "sender": "U003",
+      "receiver": "U004",
+      "timestamp": "2025-11-22T08:10:00Z",
+      "direction": "text",
+      "app": null,
+      "conversation_id": null,
+      "body": "Hash values matched successfully.",
+      "raw": {
+        "Timestamp": "2025-11-22T08:10:00Z",
+        "Sender": "U003",
+        "Receiver": "U004",
+        "Type": "text",
+        "Content": "Hash values matched successfully.",
+        "Status": "Delivered"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Device",
+      "Model": "Android",
+      "OS": "Android 14",
+      "IMEI": "356789012345678",
+      "ExtractionTime": "2025-11-23T10:45:00Z"
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Conversation",
+      "id": "conv_001",
+      "App": "WhatsApp",
+      "Message_attrs": {
+        "id": "6"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  },
+  {
+    "source": "chats.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Conversation",
+      "id": "conv_002",
+      "App": "Telegram",
+      "Message_attrs": {
+        "id": "3"
+      }
+    },
+    "extracted_at": "2025-11-24T14:47:07.033465"
+  }
+]

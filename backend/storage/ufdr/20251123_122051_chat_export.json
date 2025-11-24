@@ -1,0 +1,34 @@
+{
+  "chats": [
+    {
+      "sender": "John",
+      "receiver": "Adam",
+      "text": "We need a weapon tonight",
+      "timestamp": "2024-01-01T10:10:00"
+    },
+    {
+      "sender": "Adam",
+      "receiver": "John",
+      "text": "Bring the gun before midnight",
+      "timestamp": "2024-01-01T10:15:00"
+    },
+    {
+      "sender": "John",
+      "receiver": "Adam",
+      "text": "Crypto payment done via bitcoin",
+      "timestamp": "2024-01-01T10:20:00"
+    },
+    {
+      "sender": "Adam",
+      "receiver": "John",
+      "text": "The bomb plan is ready",
+      "timestamp": "2024-01-01T10:25:00"
+    },
+    {
+      "sender": "John",
+      "receiver": "Adam",
+      "text": "Handle it tonight",
+      "timestamp": "2024-01-01T10:30:00"
+    }
+  ]
+}

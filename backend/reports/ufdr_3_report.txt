@@ -1,0 +1,75 @@
+NIA UFDR AI Tool - Phase 1 Report
+Generated At : 2025-11-23 11:45:15 UTC
+============================================================
+UFDR ID       : 3
+Original File : auto_ufdr.json
+Stored Path   : storage\ufdr\20251123_113534_auto_ufdr.json
+Uploaded At   : 2025-11-23 11:35:34.080288
+------------------------------------------------------------
+Filter Query  : (no filter on text, all chat messages)
+
+### SUMMARY
+== Data Volume ==
+Total Chats   : 2
+Total Calls   : 1
+Total Media   : 1
+
+== Risk Overview ==
+Chats with financial_risk : 2
+Chats with arms_risk      : 0
+Chats with terror_risk    : 0
+
+== Entity Overview (unique values) ==
+Emails   : 0
+URLs     : 0
+IPs      : 0
+Crypto   : 1
+Phones   : 0
+============================================================
+
+### HIGH-RISK CHAT MESSAGES
+(Sorted by timestamp, if any)
+------------------------------------------------------------
+!!! HIGH-RISK: financial_risk
+Message ID : 4
+Timestamp  : 2025-11-21 10:30:00
+From       : +911234567890
+To         : +919876543210
+Platform   : WhatsApp
+Text       : Send the crypto address
+Entities   : None
+------------------------------------------------------------
+!!! HIGH-RISK: financial_risk
+Message ID : 5
+Timestamp  : 2025-11-21 10:35:00
+From       : +919876543210
+To         : +911234567890
+Platform   : WhatsApp
+Text       : Here is my BTC wallet: 1BoatSLRHtKNngkdXEeobR76b53LETtpyT
+Entities   : Crypto=1BoatSLRHtKNngkdXEeobR76b53LETtpyT
+------------------------------------------------------------
+
+### OTHER CHAT MESSAGES
+------------------------------------------------------------
+No additional chat messages to display.
+
+### CALL LOGS
+------------------------------------------------------------
+Call ID    : 1
+Timestamp  : 2025-11-21 10:40:00
+Caller     : +911234567890
+Callee     : +919876543210
+Duration   : 120 seconds
+Type       : outgoing
+------------------------------------------------------------
+
+### MEDIA FILES
+------------------------------------------------------------
+Media ID   : 1
+Path       : DCIM/Camera/IMG_0001.jpg
+Type       : image
+Sender     : +911234567890
+Receiver   : +919876543210
+Timestamp  : 2025-11-21 10:50:00
+GPS        : (18.5204, 73.8567)
+------------------------------------------------------------

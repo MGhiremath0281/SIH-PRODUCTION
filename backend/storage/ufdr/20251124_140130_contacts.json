@@ -1,0 +1,23 @@
+[
+  {
+    "source": "contacts.xml",
+    "type": "xml",
+    "data": {
+      "_tag": "Contact",
+      "id": "1",
+      "Name": {
+        "_tag": "Name",
+        "_text": "Vikram Singh"
+      },
+      "Phone": {
+        "_tag": "Phone",
+        "_text": "+918887776655"
+      },
+      "Email": {
+        "_tag": "Email",
+        "_text": "vikram@example.com"
+      }
+    },
+    "extracted_at": "2025-11-24T14:42:19.014497"
+  }
+]

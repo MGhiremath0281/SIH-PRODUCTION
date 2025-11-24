@@ -1,0 +1,43 @@
+{
+  "device_info": {
+    "owner": "Test User",
+    "number": "+911234567890",
+    "imei": "123456789012345"
+  },
+  "chats": [
+    {
+      "sender": "+911234567890",
+      "receiver": "+919876543210",
+      "timestamp": "2025-11-21T10:30:00",
+      "text": "Send the crypto address",
+      "platform": "WhatsApp"
+    },
+    {
+      "sender": "+919876543210",
+      "receiver": "+911234567890",
+      "timestamp": "2025-11-21T10:35:00",
+      "text": "Here is my BTC wallet: 1BoatSLRHtKNngkdXEeobR76b53LETtpyT",
+      "platform": "WhatsApp"
+    }
+  ],
+  "calls": [
+    {
+      "caller": "+911234567890",
+      "callee": "+919876543210",
+      "timestamp": "2025-11-21T10:40:00",
+      "duration_seconds": 120,
+      "type": "outgoing"
+    }
+  ],
+  "media": [
+    {
+      "file_path": "DCIM/Camera/IMG_0001.jpg",
+      "file_type": "image",
+      "sender": "+911234567890",
+      "receiver": "+919876543210",
+      "timestamp": "2025-11-21T10:50:00",
+      "gps_lat": "18.5204",
+      "gps_lng": "73.8567"
+    }
+  ]
+}
