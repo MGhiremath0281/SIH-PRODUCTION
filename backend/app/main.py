@@ -1,32 +1,36 @@
-# backend/app/main.py
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.db import models
 from app.db.session import engine
-from app.api.v1 import auth_routes, ingestion_routes, ai_text_routes, reporting_routes
+from app.api.v1 import (
+    auth_routes,
+    ingestion_routes,
+    ai_text_routes,
+    reporting_routes,
+    case_routes,
+    case_dashboard,
+)
 
-# Create DB tables
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title=settings.PROJECT_NAME)
 
-# Simple CORS for frontend
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # in production, restrict this
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-app.include_router(auth_routes.router, prefix=f"{settings.API_V1_PREFIX}/auth", tags=["Auth"])
-app.include_router(ingestion_routes.router, prefix=f"{settings.API_V1_PREFIX}/ingestion", tags=["Ingestion"])
-app.include_router(ai_text_routes.router, prefix=f"{settings.API_V1_PREFIX}/ai-text", tags=["AI Text"])
-app.include_router(reporting_routes.router, prefix=f"{settings.API_V1_PREFIX}/reporting", tags=["Reporting"])
-
+app.include_router(auth_routes.router, prefix=f"{settings.API_V1_PREFIX}/auth")
+app.include_router(ingestion_routes.router, prefix=f"{settings.API_V1_PREFIX}/ingestion")
+app.include_router(ai_text_routes.router, prefix=f"{settings.API_V1_PREFIX}/ai-text")
+app.include_router(reporting_routes.router, prefix=f"{settings.API_V1_PREFIX}/reporting")
+app.include_router(case_routes.router, prefix=f"{settings.API_V1_PREFIX}/cases")
+app.include_router(case_dashboard.router, prefix=f"{settings.API_V1_PREFIX}")
 
 @app.get("/")
 def read_root():

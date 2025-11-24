@@ -33,7 +33,7 @@ router = APIRouter()
 
 
 # =========================
-# CREATE OR ATTACH TO CASE + UPLOAD
+# CREATE OR ATTACH TO CASE + UPLOAD (SAFE VERSION)
 # =========================
 @router.post("/upload", response_model=UFDRUploadResponse)
 async def upload_ufdr_files(
@@ -55,32 +55,28 @@ async def upload_ufdr_files(
         raise HTTPException(status_code=400, detail="No files uploaded")
 
     # =========================
-    # MODE: EXISTING CASE
+    # CASE HANDLING (SAFE)
     # =========================
+    case = None
+
     if case_id:
         case = db.query(models.Case).filter(models.Case.id == case_id).first()
         if not case:
             raise HTTPException(status_code=404, detail="Case not found")
 
-    # =========================
-    # MODE: CREATE NEW CASE
-    # =========================
     else:
         if not case_name or not case_code:
             raise HTTPException(
                 status_code=400,
-                detail="case_name and case_code are required for new case"
+                detail="Provide case_id OR (case_name + case_code)"
             )
 
-        # Check duplicate code
         existing = db.query(models.Case).filter(
             models.Case.case_code == case_code
         ).first()
+
         if existing:
-            raise HTTPException(
-                status_code=400,
-                detail="case_code already exists"
-            )
+            raise HTTPException(status_code=400, detail="case_code already exists")
 
         case = models.Case(
             case_name=case_name,
@@ -92,52 +88,71 @@ async def upload_ufdr_files(
         db.refresh(case)
 
     # =========================
-    # CREATE UFDR SESSION
+    # CREATE UFDR SESSION SAFELY
     # =========================
-    ufdr = models.UFDRFile(
-        filename=f"UFDR_CASE_{case.case_code}",
-        original_name="MULTI_JSON_SESSION",
-        uploaded_by_id=current_user.id,
-        case_id=case.id,
-        uploaded_at=datetime.utcnow()
-    )
-    db.add(ufdr)
-    db.commit()
-    db.refresh(ufdr)
+    try:
+        ufdr = models.UFDRFile(
+            filename=f"UFDR_CASE_{case.case_code}",
+            original_name="MULTI_JSON_SESSION",
+            uploaded_by_id=current_user.id,
+            case_id=case.id,
+            uploaded_at=datetime.utcnow()
+        )
+
+        db.add(ufdr)
+        db.commit()
+        db.refresh(ufdr)
+
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed creating UFDR session: {str(e)}"
+        )
 
     processed = []
     failed = []
 
     # =========================
-    # PROCESS FILES
+    # PROCESS FILES (SAFE)
     # =========================
     for file in files:
         try:
             content = await file.read()
-            name = file.filename.lower()
+            name = (file.filename or "").lower()
 
             if "call" in name:
                 parse_calls_json(db, content, file.filename, current_user.id, ufdr.id)
+
             elif "chat" in name:
                 parse_chats_json(db, content, file.filename, current_user.id, ufdr.id)
+
             elif "contact" in name:
                 parse_contacts_json(db, content, file.filename, current_user.id, ufdr.id)
+
             elif "media" in name:
                 parse_media_json(db, content, file.filename, current_user.id, ufdr.id)
+
             else:
-                raise Exception("Unsupported file type")
+                failed.append(f"{file.filename}: Unsupported file type")
+                continue
 
             processed.append(file.filename)
 
         except Exception as e:
+            db.rollback()
             failed.append(f"{file.filename}: {str(e)}")
 
     # =========================
-    # ROLLBACK IF ALL FAIL
+    # SAFETY CHECK
     # =========================
-    if len(processed) == 0:
-        db.delete(ufdr)
-        db.commit()
+    if not processed:
+        try:
+            db.delete(ufdr)
+            db.commit()
+        except:
+            db.rollback()
+
         raise HTTPException(
             status_code=500,
             detail=f"No files processed successfully: {failed}"
@@ -146,13 +161,16 @@ async def upload_ufdr_files(
     # =========================
     # AUDIT LOG
     # =========================
-    log_action(
-        db=db,
-        user_id=current_user.id,
-        endpoint="/api/v1/ingestion/upload",
-        action="UPLOAD_CASE_FILES",
-        details=f"CASE_ID={case.id}, UFDR_ID={ufdr.id}, OK={processed}, FAIL={failed}",
-    )
+    try:
+        log_action(
+            db=db,
+            user_id=current_user.id,
+            endpoint="/api/v1/ingestion/upload",
+            action="UPLOAD_CASE_FILES",
+            details=f"CASE_ID={case.id}, UFDR_ID={ufdr.id}, OK={processed}, FAIL={failed}",
+        )
+    except:
+        pass  # never crash for audit logging
 
     return {
         "ufdr_id": ufdr.id,
@@ -172,17 +190,12 @@ def list_ufdrs(
 ):
     if current_user.role in ("Admin", "Analyst"):
         q = db.query(models.UFDRFile)
-
     elif current_user.role == "IO":
         q = db.query(models.UFDRFile).filter(
             models.UFDRFile.uploaded_by_id == current_user.id
         )
-
     else:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions.",
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed")
 
     if case_id:
         q = q.filter(models.UFDRFile.case_id == case_id)
@@ -235,6 +248,7 @@ def add_chat_message(
         text=chat.text,
         platform=chat.platform,
     )
+
     db.add(msg)
     db.commit()
     db.refresh(msg)
