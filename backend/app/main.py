@@ -13,6 +13,8 @@ from app.api.v1 import (
     case_dashboard,
 )
 
+from app.api.v1 import case_charts
+
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title=settings.PROJECT_NAME)
@@ -31,6 +33,7 @@ app.include_router(ai_text_routes.router, prefix=f"{settings.API_V1_PREFIX}/ai-t
 app.include_router(reporting_routes.router, prefix=f"{settings.API_V1_PREFIX}/reporting")
 app.include_router(case_routes.router, prefix=f"{settings.API_V1_PREFIX}/cases")
 app.include_router(case_dashboard.router, prefix=f"{settings.API_V1_PREFIX}")
+app.include_router(case_charts.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Charts"])
 
 @app.get("/")
 def read_root():
