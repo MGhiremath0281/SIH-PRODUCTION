@@ -43,7 +43,7 @@ class Case(Base):
 
 
 # ==============================
-# UFDR SESSION
+# UFDR FILE
 # ==============================
 class UFDRFile(Base):
     __tablename__ = "ufdr_files"
@@ -57,7 +57,6 @@ class UFDRFile(Base):
 
     case = relationship("Case", back_populates="ufdr_files")
 
-    # ✅ CORRECT RELATIONSHIP NAMES
     chats = relationship("ChatMessage", back_populates="ufdr_file", cascade="all, delete-orphan")
     calls = relationship("CallLog", back_populates="ufdr_file", cascade="all, delete-orphan")
     contacts = relationship("Contact", back_populates="ufdr_file", cascade="all, delete-orphan")
@@ -66,7 +65,7 @@ class UFDRFile(Base):
 
 
 # ==============================
-# CHAT
+# CHAT MESSAGES
 # ==============================
 class ChatMessage(Base):
     __tablename__ = "chat_messages"
@@ -83,7 +82,7 @@ class ChatMessage(Base):
 
 
 # ==============================
-# CALLS
+# CALL LOGS
 # ==============================
 class CallLog(Base):
     __tablename__ = "call_logs"
@@ -115,14 +114,13 @@ class Contact(Base):
 
 
 # ==============================
-# MEDIA
+# MEDIA FILES
 # ==============================
 class MediaFile(Base):
     __tablename__ = "media_files"
 
     id = Column(Integer, primary_key=True, index=True)
     ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
-
     source_file = Column(String(255))
     file_type = Column(String(50))
     file_path = Column(String(255))
@@ -149,7 +147,7 @@ class UFDRIntel(Base):
 
 
 # ==============================
-# AUDIT
+# AUDIT LOGS
 # ==============================
 class AuditLog(Base):
     __tablename__ = "audit_logs"
@@ -163,6 +161,10 @@ class AuditLog(Base):
 
     user = relationship("User", back_populates="audit_logs")
 
+
+# ==============================
+# BASIC EVIDENCE (OPTIONAL)
+# ==============================
 class Evidence(Base):
     __tablename__ = "evidence"
 
@@ -170,28 +172,41 @@ class Evidence(Base):
     case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"))
     ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
 
-    source_type = Column(String(50))   # chat / call / media
+    source_type = Column(String(50))
     source_id = Column(Integer)
 
     keyword = Column(String(255))
-    risk_level = Column(String(50))  # LOW / MEDIUM / HIGH / CRITICAL
+    risk_level = Column(String(50))
 
     snippet = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+
+# ==============================
+# EVIDENCE FLAGS (MATCHING DB)
+# ==============================
 class EvidenceFlag(Base):
     __tablename__ = "evidence_flags"
 
     id = Column(Integer, primary_key=True, index=True)
-    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
-    case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"))
-    message_id = Column(Integer, ForeignKey("chat_messages.id", ondelete="SET NULL"))
 
-    keyword = Column(String(255), nullable=False)
-    threat_level = Column(String(50), nullable=False)
-    context = Column(Text)
+    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id"), nullable=False)
+    case_id = Column(Integer, ForeignKey("cases.id"), nullable=False)
+    message_id = Column(Integer, nullable=True)
+
+    evidence_type = Column(String, nullable=True)
+    threat_level = Column(String, nullable=True)
+    keyword = Column(String, nullable=True)
+    context = Column(Text, nullable=True)
+    content = Column(Text, nullable=True)
+
+    severity = Column(String, default="LOW")
     detected_at = Column(DateTime, default=datetime.utcnow)
 
+
+# ==============================
+# LIVE ALERTS
+# ==============================
 class LiveAlert(Base):
     __tablename__ = "live_alerts"
 
@@ -200,4 +215,31 @@ class LiveAlert(Base):
     ufdr_id = Column(Integer, ForeignKey("ufdr_files.id"))
     alert_type = Column(String(100))
     message = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# ==============================
+# CASE NOTES
+# ==============================
+class CaseNote(Base):
+    __tablename__ = "case_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"))
+    user_id = Column(Integer, ForeignKey("users.id"))
+    note = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# ==============================
+# NOTIFICATIONS
+# ==============================
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"))
+    title = Column(String(255), nullable=False)
+    message = Column(Text, nullable=False)
+    is_read = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)

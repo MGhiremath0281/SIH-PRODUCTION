@@ -5,15 +5,10 @@ from app.db import models
 from app.services.crypto.aes_decryptor import decrypt_bytes
 from app.services.ingestion.metadata_extractor import normalize_timestamp
 from app.services.evidence.evidence_engine import save_evidence
+from app.services.evidence.escalation_engine import evaluate_and_escalate
 
 
-def parse_calls_json(
-    db: Session,
-    file_bytes: bytes,
-    filename: str,
-    user_id: int,
-    ufdr_id: int
-):
+def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
     decrypted = decrypt_bytes(file_bytes)
     raw = json.loads(decrypted.decode("utf-8"))
 
@@ -38,16 +33,18 @@ def parse_calls_json(
         db.add(call)
         db.flush()
 
-        # ✅ Detect threats from call type or metadata
+        # Threat detection
         if case_id:
-            threat_text = f"{call.call_type} {call.caller} {call.callee}"
+            threat_text = f"CallType={call.call_type}, Caller={call.caller}, Callee={call.callee}"
 
-            save_evidence(
+            evidence = save_evidence(
                 db=db,
                 ufdr_id=ufdr_id,
                 case_id=case_id,
                 message_id=None,
-                text=threat_text
+                text=threat_text.strip()
             )
+            if evidence:
+                evaluate_and_escalate(db, evidence)
 
     db.commit()

@@ -2,9 +2,14 @@ from app.db import models
 from app.services.evidence.threat_keywords import THREAT_KEYWORDS
 
 
+from app.db import models
+from app.services.evidence.threat_keywords import THREAT_KEYWORDS
+from datetime import datetime
+
+
 def save_evidence(db, ufdr_id, case_id, message_id, text):
     if not text:
-        return
+        return None
 
     lowered = text.lower()
 
@@ -12,17 +17,19 @@ def save_evidence(db, ufdr_id, case_id, message_id, text):
         for word in keywords:
             if word in lowered:
 
-                # ✅ Evidence
                 ev = models.EvidenceFlag(
                     ufdr_id=ufdr_id,
                     case_id=case_id,
                     message_id=message_id,
-                    threat_type=category,
-                    raw_text=text
+                    evidence_type=category,          # ✅ matches DB
+                    threat_level=category.upper(),  # ✅ matches DB
+                    keyword=word,
+                    content=text,
+                    severity="HIGH"
                 )
                 db.add(ev)
+                db.flush()  # ensure ID is generated
 
-                # ✅ Live Alert
                 alert = models.LiveAlert(
                     case_id=case_id,
                     ufdr_id=ufdr_id,
@@ -31,4 +38,8 @@ def save_evidence(db, ufdr_id, case_id, message_id, text):
                 )
                 db.add(alert)
 
-                return  # Stop after first match
+                return ev
+
+    return None
+
+
