@@ -18,48 +18,80 @@ from app.api.v1 import (
     officer_dashboard,
     case_notes,
     notifications,
-    query_routes
+    query_routes,
 )
 
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title=settings.PROJECT_NAME)
 
+# ===========================
+# CORS
+# ===========================
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Core APIs
-app.include_router(auth_routes.router, prefix=f"{settings.API_V1_PREFIX}/auth")
+# ===========================
+# AUTH (Login, Me, Logout, Debug-Hash)
+# ===========================
+app.include_router(
+    auth_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}/auth",
+    tags=["Auth"]
+)
+
+# ===========================
+# INGESTION
+# ===========================
 app.include_router(
     ingestion_routes.router,
     prefix=f"{settings.API_V1_PREFIX}/ingestion",
     tags=["Ingestion"]
 )
 
-# Case APIs
-app.include_router(case_routes.router, prefix=f"{settings.API_V1_PREFIX}/cases")
-app.include_router(case_dashboard.router, prefix=f"{settings.API_V1_PREFIX}")
+# ===========================
+# REPORTS
+# ===========================
+app.include_router(
+    reporting_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}/reports",
+    tags=["Reports"]
+)
+
+# ===========================
+# CASE MODULE
+# ===========================
+app.include_router(case_routes.router, prefix=f"{settings.API_V1_PREFIX}/cases", tags=["Cases"])
+app.include_router(case_dashboard.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Dashboard"])
 app.include_router(case_charts.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Charts"])
 
-# Officer / Intelligence
-app.include_router(officer_heatmap.router, prefix=f"{settings.API_V1_PREFIX}")
-app.include_router(officer_dashboard.router, prefix=f"{settings.API_V1_PREFIX}")
+# ===========================
+# OFFICER MODULE
+# ===========================
+app.include_router(officer_heatmap.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Officer Heatmap"])
+app.include_router(officer_dashboard.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Officer Dashboard"])
 
-# Evidence & Alerts
+# ===========================
+# EVIDENCE / ALERTS
+# ===========================
 app.include_router(evidence_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Evidence"])
-app.include_router(alerts_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Live Alerts"])
+app.include_router(alerts_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Alerts"])
 
-# Notes & Notifications
-app.include_router(case_notes.router, prefix=f"{settings.API_V1_PREFIX}")
-app.include_router(notifications.router, prefix=f"{settings.API_V1_PREFIX}")
+# ===========================
+# NOTES / NOTIFICATIONS
+# ===========================
+app.include_router(case_notes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Notes"])
+app.include_router(notifications.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Notifications"])
 
-# NLP Queries
-app.include_router(query_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Natural Language Query"])
+# ===========================
+# NLP QUERY
+# ===========================
+app.include_router(query_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Query NLP"])
 
 
 @app.get("/")

@@ -1,101 +1,93 @@
-// src/App.jsx
 import React from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
-import { useAuth } from "./context/AuthContext.jsx";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 
-import LandingPage from "./pages/LandingPage.jsx";
-import LoginPage from "./pages/LoginPage.jsx";
-import Dashboard from "./pages/Dashboard.jsx";
-import UFDRUploadPage from "./pages/UFDRUploadPage.jsx";
-import UFDRListPage from "./pages/UFDRListPage.jsx";
-import QueryPage from "./pages/QueryPage.jsx";
-import ReportPage from "./pages/ReportPage.jsx";
+import Sidebar from "./components/Sidebar";
+import TopBar from "./components/TopBar";
 
-import Layout from "./components/Layout.jsx";
-import ProtectedRoute from "./components/ProtectedRoute.jsx";
+import Login from "./pages/Login";
+import Dashboard from "./pages/Dashboard";
+import Cases from "./pages/Cases";
+import CaseDetail from "./pages/CaseDetail";
+import Alerts from "./pages/Alerts";
+import Ingestion from "./pages/Ingestion";
+import QueryPage from "./pages/Query";
+import Reports from "./pages/Reports";
+import Notifications from "./pages/Notifications";
+import OfficerHeatmap from "./pages/OfficerHeatmap";
+import Evidence from "./pages/Evidence";
+import OfficerDashboard from "./pages/OfficerDashboard";
 
-const App = () => {
-  const { token } = useAuth();
+/* =========================
+   Auth Guard
+========================= */
+function PrivateRoute({ children }) {
+  const token = localStorage.getItem("accessToken");
+  return token ? children : <Navigate to="/login" replace />;
+}
+
+/* =========================
+   Main App
+========================= */
+export default function App() {
+  const token = localStorage.getItem("accessToken");
+  const location = useLocation();
+  const isLoginPage = location.pathname === "/login";
+
+  const showAuthenticatedLayout = token && !isLoginPage;
 
   return (
-    <Routes>
-      {/* Public landing page */}
-      <Route
-        path="/"
-        element={
-          token ? <Navigate to="/app/dashboard" replace /> : <LandingPage />
-        }
-      />
+    <div className={showAuthenticatedLayout ? "app-shell" : "full-page-wrapper"}>
+      {/* Sidebar */}
+      {showAuthenticatedLayout && <Sidebar />}
 
-      {/* Login */}
-      <Route
-        path="/login"
-        element={token ? <Navigate to="/app/dashboard" replace /> : <LoginPage />}
-      />
+      <main className={showAuthenticatedLayout ? "content-area" : "full-width-content"}>
+        {/* Topbar */}
+        {showAuthenticatedLayout && (
+          <TopBar
+            title="Case Intelligence Portal"
+            subtitle="Live view powered by FastAPI backend routes"
+          />
+        )}
 
-      {/* Protected app routes */}
-      <Route
-        path="/app/dashboard"
-        element={
-          <ProtectedRoute>
-            <Layout>
-              <Dashboard />
-            </Layout>
-          </ProtectedRoute>
-        }
-      />
+        <Routes>
+          {/* ===== Public ===== */}
+          <Route path="/login" element={<Login />} />
 
-      <Route
-        path="/app/ufdr/upload"
-        element={
-          <ProtectedRoute>
-            <Layout>
-              <UFDRUploadPage />
-            </Layout>
-          </ProtectedRoute>
-        }
-      />
+          {/* ===== Root Redirect ===== */}
+          <Route
+            path="/"
+            element={
+              token ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
+            }
+          />
 
-      <Route
-        path="/app/ufdr/list"
-        element={
-          <ProtectedRoute>
-            <Layout>
-              <UFDRListPage />
-            </Layout>
-          </ProtectedRoute>
-        }
-      />
+          {/* ===== Core Protected Routes ===== */}
+          <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
+          <Route path="/cases" element={<PrivateRoute><Cases /></PrivateRoute>} />
+          <Route path="/cases/:caseId" element={<PrivateRoute><CaseDetail /></PrivateRoute>} />
 
-      <Route
-        path="/app/ai/query"
-        element={
-          <ProtectedRoute>
-            <Layout>
-              <QueryPage />
-            </Layout>
-          </ProtectedRoute>
-        }
-      />
+          {/* ✅ Evidence Routes (FIXED) */}
+          <Route path="/evidence" element={<PrivateRoute><Evidence /></PrivateRoute>} />
+          <Route path="/evidence/:caseId" element={<PrivateRoute><Evidence /></PrivateRoute>} />
+          <Route path="/cases/:caseId/evidence" element={<PrivateRoute><Evidence /></PrivateRoute>} />
 
-      <Route
-        path="/app/report"
-        element={
-          <ProtectedRoute>
-            <Layout>
-              <ReportPage />
-            </Layout>
-          </ProtectedRoute>
-        }
-      />
+          {/* ===== Other Modules ===== */}
+          <Route path="/alerts" element={<PrivateRoute><Alerts /></PrivateRoute>} />
+          <Route path="/ingestion" element={<PrivateRoute><Ingestion /></PrivateRoute>} />
+          <Route path="/query" element={<PrivateRoute><QueryPage /></PrivateRoute>} />
+          <Route path="/nl-query" element={<PrivateRoute><QueryPage /></PrivateRoute>} />
+          <Route path="/reports" element={<PrivateRoute><Reports /></PrivateRoute>} />
+          <Route path="/notifications" element={<PrivateRoute><Notifications /></PrivateRoute>} />
+          <Route path="/heatmap" element={<PrivateRoute><OfficerHeatmap /></PrivateRoute>} />
 
-      {/* Fallback */}
-      <Route
-        path="*"
-        element={<Navigate to={token ? "/app/dashboard" : "/"} replace />}
-      />
-    </Routes>
+          {/* ===== Officer Dashboard ===== */}
+          <Route path="/officer-dashboard" element={<PrivateRoute><OfficerDashboard /></PrivateRoute>} />
+          <Route path="/officer-dashboard/:caseId" element={<PrivateRoute><OfficerDashboard /></PrivateRoute>} />
+
+          {/* ===== Fallback ===== */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </div>
   );
-};
-
-export default App;
+}

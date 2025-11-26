@@ -1,0 +1,100 @@
+/* Dashboard.css - Focused on restoring dashboard layout */
+
+/* This section must define the grid for the four main stat cards */
+.stats-grid {
+  display: grid;
+  /* Ensure grid uses minmax to be responsive */
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1.5rem; /* Increased gap for visual space */
+  margin-bottom: 24px;
+}
+
+/* This targets the individual stat cards for background/spacing */
+.stat-card {
+    /* Use var(--surface) from global.css for background */
+    background-color: var(--surface); 
+    color: var(--text-primary);
+    
+    /* Restoring the look from your attached image */
+    padding: 1.5rem;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow); 
+    transition: all 0.25s ease;
+    
+    /* Ensure the main stat cards stack their text vertically */
+    display: block; 
+}
+
+.stat-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+}
+
+/* Specific styling for the content inside the stat cards */
+.stat-card h3 {
+    font-size: 1rem;
+    font-weight: 500;
+    margin-bottom: 0.5rem;
+    color: var(--text-muted); /* Heading color */
+}
+
+.stat-card p.stat-value {
+    font-size: 2rem;
+    font-weight: 700;
+    margin: 0;
+    color: var(--text-primary);
+}
+
+
+/* Notifications Card - Overrides to make it look like the last card in the image */
+.notification-stat-card {
+    /* Override for the Notification card to center content */
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+
+/* Recent Activity Section Styles (Ensuring Grid View) */
+
+/* The styles below ensure the activity list displays in a 3-column grid */
+
+.activity-table-header, .activity-table-row {
+  padding: 1rem;
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr; /* 3-column structure */
+  gap: 1rem;
+  align-items: center;
+}
+
+.activity-table-header {
+    background-color: var(--elevated);
+    color: var(--text-muted);
+}
+
+.activity-table-row.even {
+    background-color: var(--elevated);
+}
+
+.activity-status-badge {
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius);
+    /* Placeholder for dynamic color, using a default */
+    background-color: var(--primary); 
+    color: white;
+    font-size: 0.875rem;
+    display: inline-block;
+}
+
+/* Optional: Define the elevated background from global.css if needed */
+/* .recent-activity-table-wrapper {
+    background-color: var(--surface);
+} */
+
+@keyframes jump {
+  /* Restore the jump animation if it was being used */
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}

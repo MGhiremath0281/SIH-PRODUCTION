@@ -1,12 +1,10 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-
 from app.db.session import get_db
 from app.db import models
 from app.services.security.auth_service import get_current_user
 
 router = APIRouter(prefix="/alerts", tags=["Live Alerts"])
-
 
 @router.get("/{case_id}")
 def get_live_alerts(

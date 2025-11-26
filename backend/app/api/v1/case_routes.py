@@ -1,42 +1,42 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.db import models
 from app.services.security.auth_service import get_current_user
 from app.services.security.rbac import require_role
+from app.services.case_code_generator import generate_case_code
 
-router = APIRouter()
+# The router is initialized WITHOUT a prefix here.
+# The parent API router will add the necessary '/cases' prefix later.
+router = APIRouter(tags=["Cases"]) 
 
-
-@router.post("/create")
+@router.post("/create", status_code=status.HTTP_201_CREATED)
 def create_case(
-    case_name: str,
-    case_code: str,
-    db: Session = Depends(get_db),
-    user=Depends(get_current_user),
+    case_name: str, 
+    db: Session = Depends(get_db), 
+    user=Depends(get_current_user)
 ):
+    """
+    Creates a new case in the database. 
+    The full path is constructed in the API root file.
+    """
     require_role(user, ["Admin", "IO"])
 
-    existing = db.query(models.Case).filter(
-        models.Case.case_code == case_code
-    ).first()
+    if len(case_name.strip()) < 3:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Case name too short")
 
-    if existing:
-        raise HTTPException(status_code=400, detail="Case code already exists")
+    code = generate_case_code(db)
 
-    case = models.Case(
-        case_name=case_name,
-        case_code=case_code,
+    # 1. Create and commit the new case
+    new_case = models.Case(
+        case_name=case_name.strip(), 
+        case_code=code, 
         created_by=user.id
     )
-
-    db.add(case)
+    db.add(new_case)
     db.commit()
-    db.refresh(case)
+    db.refresh(new_case)
 
-    return {
-        "case_id": case.id,
-        "case_name": case.case_name,
-        "case_code": case.case_code
-    }
+    # 2. Return the necessary response data
+    return {"case_id": new_case.id, "case_code": new_case.case_code}

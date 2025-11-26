@@ -1,0 +1,57 @@
+/* src/styles/Reports.css */
+.reports-page {
+  --text-primary: #f8fafc;  /* Lighter shade of white */
+  --text-secondary: #e2e8f0; /* Slightly darker for secondary text */
+}
+
+/* Ensure all text in the reports page uses the lighter shade */
+.reports-page * {
+  color: var(--text-primary);
+}
+
+/* Adjust specific elements if needed */
+.reports-page .text-muted,
+.reports-page .text-secondary {
+  color: var(--text-secondary) !important;
+}
+
+/* Ensure form controls have proper contrast */
+.reports-page input,
+.reports-page select,
+.reports-page textarea {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  color: #fff !important;
+}
+
+.reports-page input::placeholder {
+  color: rgba(255, 255, 255, 0.6) !important;
+}
+
+/* Fix for table headers and cells */
+.reports-page table th,
+.reports-page table td {
+  color: var(--text-primary) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* Fix for buttons */
+.reports-page button {
+  color: #fff !important;
+}
+
+/* Fix for disabled buttons */
+.reports-page button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Fix for links */
+.reports-page a {
+  color: var(--primary-lighter) !important;
+  text-decoration: none;
+}
+
+.reports-page a:hover {
+  text-decoration: underline;
+}
