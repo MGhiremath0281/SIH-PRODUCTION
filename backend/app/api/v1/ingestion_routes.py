@@ -102,6 +102,8 @@ async def upload_ufdr_files(
     for file in files:
         try:
             content = await file.read()
+            print(f"[DEBUG] Uploaded {file.filename} size: {len(content)} bytes")
+
             name = (file.filename or "").lower()
 
             if "call" in name:

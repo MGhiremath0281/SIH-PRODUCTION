@@ -11,8 +11,11 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.db import models
 
-# ✅ Password hashing
-pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
+# ✅ SUPPORT BOTH old + new hashes
+pwd_context = CryptContext(
+    schemes=["bcrypt", "pbkdf2_sha256"],
+    deprecated="auto"
+)
 
 oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl=f"{settings.API_V1_PREFIX}/auth/login"
@@ -34,7 +37,6 @@ def create_access_token(
     to_encode = data.copy()
     expire = datetime.utcnow() + (expires_delta or timedelta(minutes=30))
 
-    # ✅ Store USER ID in token subject
     user_id = str(to_encode.get("user_id"))
 
     to_encode.update({
@@ -72,14 +74,9 @@ def get_current_user(
     except JWTError:
         raise credentials_exception
 
-    # ✅ BACKWARD COMPATIBLE FIX
-    user = None
-
-    # New tokens → user_id
+    # ✅ Works for old username tokens + new user_id tokens
     if str(sub).isdigit():
         user = db.query(models.User).filter(models.User.id == int(sub)).first()
-
-    # Old tokens → username
     else:
         user = db.query(models.User).filter(models.User.username == sub).first()
 

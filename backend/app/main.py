@@ -37,7 +37,7 @@ app.add_middleware(
 )
 
 # ===========================
-# AUTH (Login, Me, Logout, Debug-Hash)
+# AUTH ROUTES
 # ===========================
 app.include_router(
     auth_routes.router,
@@ -46,53 +46,25 @@ app.include_router(
 )
 
 # ===========================
-# INGESTION
+# OTHER ROUTES
 # ===========================
-app.include_router(
-    ingestion_routes.router,
-    prefix=f"{settings.API_V1_PREFIX}/ingestion",
-    tags=["Ingestion"]
-)
+app.include_router(ingestion_routes.router, prefix=f"{settings.API_V1_PREFIX}/ingestion", tags=["Ingestion"])
+app.include_router(reporting_routes.router, prefix=f"{settings.API_V1_PREFIX}/reports", tags=["Reports"])
 
-# ===========================
-# REPORTS
-# ===========================
-app.include_router(
-    reporting_routes.router,
-    prefix=f"{settings.API_V1_PREFIX}/reports",
-    tags=["Reports"]
-)
-
-# ===========================
-# CASE MODULE
-# ===========================
 app.include_router(case_routes.router, prefix=f"{settings.API_V1_PREFIX}/cases", tags=["Cases"])
 app.include_router(case_dashboard.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Dashboard"])
 app.include_router(case_charts.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Charts"])
 
-# ===========================
-# OFFICER MODULE
-# ===========================
 app.include_router(officer_heatmap.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Officer Heatmap"])
 app.include_router(officer_dashboard.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Officer Dashboard"])
 
-# ===========================
-# EVIDENCE / ALERTS
-# ===========================
 app.include_router(evidence_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Evidence"])
 app.include_router(alerts_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Alerts"])
 
-# ===========================
-# NOTES / NOTIFICATIONS
-# ===========================
 app.include_router(case_notes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Notes"])
 app.include_router(notifications.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Notifications"])
 
-# ===========================
-# NLP QUERY
-# ===========================
 app.include_router(query_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Query NLP"])
-
 
 @app.get("/")
 def read_root():

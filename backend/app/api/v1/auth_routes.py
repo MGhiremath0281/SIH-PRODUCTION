@@ -1,7 +1,7 @@
 from datetime import timedelta
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordRequestForm
+from fastapi import APIRouter, Depends, HTTPException, status, Body, Form
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -15,37 +15,47 @@ from app.services.security.auth_service import (
     get_password_hash,
 )
 
+# ❗IMPORTANT: NO prefix here
 router = APIRouter()
 
 
 # ---------------------------
-# 🔐 LOGIN
+# 🔐 LOGIN — UI + Swagger compatible
 # ---------------------------
 @router.post("/login", response_model=Token)
 def login(
-    form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
+    username: Optional[str] = Form(None),
+    password: Optional[str] = Form(None),
+    body: Optional[dict] = Body(None),
 ):
-    user = (
-        db.query(models.User)
-        .filter(models.User.username == form_data.username)
-        .first()
-    )
+    # Prefer form-data
+    if not username and body:
+        username = body.get("username")
+    if not password and body:
+        password = body.get("password")
 
-    if not user or not verify_password(form_data.password, user.password_hash):
+    if not username or not password:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username and password required",
         )
 
-    access_token_expires = timedelta(
-        minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
-    )
+    user = db.query(models.User).filter(
+        models.User.username == username
+    ).first()
 
-    # ✅ EMBED USER ID (not username)
+    if not user or not verify_password(password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+        )
+
+    expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+
     token = create_access_token(
         data={"user_id": user.id},
-        expires_delta=access_token_expires,
+        expires_delta=expires
     )
 
     return {
@@ -55,7 +65,7 @@ def login(
 
 
 # ---------------------------
-# 👤 CURRENT USER PROFILE
+# 👤 CURRENT USER
 # ---------------------------
 @router.get("/me", response_model=UserOut)
 def read_me(current_user: models.User = Depends(get_current_user)):
@@ -67,16 +77,14 @@ def read_me(current_user: models.User = Depends(get_current_user)):
 # ---------------------------
 @router.post("/logout")
 def logout(current_user: models.User = Depends(get_current_user)):
-    return {
-        "message": f"User '{current_user.username}' successfully logged out on the client."
-    }
+    return {"message": f"User '{current_user.username}' logged out"}
 
 
 # ---------------------------
-# 🧪 DEBUG: PASSWORD HASH
+# 🧪 DEBUG PASSWORD HASH
 # ---------------------------
 @router.get("/debug-hash")
-def generate_debug_hash():
+def debug_hash():
     raw_password = "IO@12345"
     return {
         "password": raw_password,

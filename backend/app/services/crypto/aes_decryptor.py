@@ -15,32 +15,36 @@ except Exception:
 if len(AES_KEY) != 32:
     raise RuntimeError("AES key must be 32 bytes (AES-256)")
 
+
 def decrypt_bytes(enc_data: bytes) -> bytes:
     """
     Supports:
     - Plain JSON
     - AES-GCM encrypted bytes (nonce + ciphertext+tag)
-    - Base64 encoded version of the same
+    - Base64 encoded AES-GCM
     """
+
+    if not enc_data:
+        raise ValueError("Empty encrypted payload")
 
     enc_data = enc_data.strip()
 
-    # 1) Plain JSON → return
+    # ✅ Plain JSON passthrough
     if enc_data.startswith(b"{") or enc_data.startswith(b"["):
         return enc_data
 
-    # 2) Try base64 decode
+    # ✅ Try Base64 decode safely
     try:
         if b":" not in enc_data:
-            raw = base64.b64decode(enc_data)
+            raw = base64.b64decode(enc_data, validate=True)
         else:
             raw = enc_data
     except Exception:
         raw = enc_data
 
-    # 3) Must be AES-GCM
-    if len(raw) < 13:
-        raise ValueError("Encrypted payload too short")
+    # ✅ STRICT LENGTH CHECK
+    if len(raw) < 28:
+        raise ValueError(f"Encrypted payload too short: {len(raw)} bytes")
 
     nonce = raw[:12]
     ciphertext_and_tag = raw[12:]
