@@ -1,44 +1,37 @@
-import json
+import json, base64
 from sqlalchemy.orm import Session
-
 from app.db import models
 from app.services.crypto.aes_decryptor import decrypt_bytes
-from app.services.evidence.evidence_engine import save_evidence
 
 
-def parse_media_json(
-    db: Session,
-    file_bytes: bytes,
-    filename: str,
-    user_id: int,
-    ufdr_id: int
-):
-    decrypted = decrypt_bytes(file_bytes)
-    raw = json.loads(decrypted.decode("utf-8"))
+def parse_media_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
 
-    ufdr = db.query(models.UFDRFile).filter(models.UFDRFile.id == ufdr_id).first()
-    case_id = ufdr.case_id if ufdr else None
+    try:
+        decrypted = decrypt_bytes(file_bytes)
+        raw = json.loads(decrypted.decode())
+        is_binary = False
+    except:
+        decrypted = file_bytes
+        raw = None
+        is_binary = True
+
+    if is_binary:
+        db.add(models.UFDRIntel(
+            ufdr_id=ufdr_id,
+            intel_type="RAW_BINARY",
+            intel_key=filename,
+            intel_value=base64.b64encode(decrypted).decode()
+        ))
+        db.commit()
+        return
 
     for row in raw:
-        media = models.MediaFile(
+        db.add(models.MediaFile(
             ufdr_id=ufdr_id,
             source_file=row.get("source_file"),
             file_type=row.get("type"),
             file_path=row.get("path"),
-            size=row.get("size"),
-        )
-
-        db.add(media)
-        db.flush()
-
-        # ✅ Detect threats in filename
-        if case_id and media.source_file:
-            save_evidence(
-                db=db,
-                ufdr_id=ufdr_id,
-                case_id=case_id,
-                message_id=None,
-                text=media.source_file
-            )
+            size=row.get("size")
+        ))
 
     db.commit()

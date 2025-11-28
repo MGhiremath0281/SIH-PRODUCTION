@@ -5,7 +5,6 @@ import Sidebar from "./components/Sidebar";
 import TopBar from "./components/TopBar";
 
 import Login from "./pages/Login";
-import Dashboard from "./pages/Dashboard";
 import Cases from "./pages/Cases";
 import CaseDetail from "./pages/CaseDetail";
 import Alerts from "./pages/Alerts";
@@ -18,7 +17,7 @@ import Evidence from "./pages/Evidence";
 import OfficerDashboard from "./pages/OfficerDashboard";
 
 /* =========================
-   Auth Guard
+    Auth Guard
 ========================= */
 function PrivateRoute({ children }) {
   const token = localStorage.getItem("accessToken");
@@ -26,7 +25,7 @@ function PrivateRoute({ children }) {
 }
 
 /* =========================
-   Main App
+    Main App
 ========================= */
 export default function App() {
   const token = localStorage.getItem("accessToken");
@@ -53,16 +52,11 @@ export default function App() {
           {/* ===== Public ===== */}
           <Route path="/login" element={<Login />} />
 
-          {/* ===== Root Redirect ===== */}
-          <Route
-            path="/"
-            element={
-              token ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
-            }
-          />
-
+          {/* ===== Root Redirect (Directs to Officer Dashboard) ===== */}
+          <Route path="/" element={<Navigate to="/officer-dashboard" replace />} />
+          
           {/* ===== Core Protected Routes ===== */}
-          <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
+          
           <Route path="/cases" element={<PrivateRoute><Cases /></PrivateRoute>} />
           <Route path="/cases/:caseId" element={<PrivateRoute><CaseDetail /></PrivateRoute>} />
 
@@ -80,12 +74,13 @@ export default function App() {
           <Route path="/notifications" element={<PrivateRoute><Notifications /></PrivateRoute>} />
           <Route path="/heatmap" element={<PrivateRoute><OfficerHeatmap /></PrivateRoute>} />
 
-          {/* ===== Officer Dashboard ===== */}
+          {/* ===== Officer Dashboard (This is the target route) ===== */}
           <Route path="/officer-dashboard" element={<PrivateRoute><OfficerDashboard /></PrivateRoute>} />
           <Route path="/officer-dashboard/:caseId" element={<PrivateRoute><OfficerDashboard /></PrivateRoute>} />
 
-          {/* ===== Fallback ===== */}
-          <Route path="*" element={<Navigate to="/" replace />} />
+          {/* ===== Fallback (Redirect to Officer Dashboard if an unknown path is hit) ===== */}
+          {/* Change: Fallback now points to /officer-dashboard instead of /, which now redirects itself. */}
+          <Route path="*" element={<Navigate to="/officer-dashboard" replace />} /> 
         </Routes>
       </main>
     </div>

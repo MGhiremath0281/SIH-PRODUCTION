@@ -10,19 +10,15 @@ from app.services.evidence.escalation_engine import evaluate_and_escalate
 
 def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
 
-    # 🔥 HARD DEBUG
-    print(f"[DEBUG] {filename} raw size: {len(file_bytes)} bytes")
+    print(f"[DEBUG] ===== {filename} =====")
+    print(f"[DEBUG] Raw bytes: {len(file_bytes)}")
 
-    if len(file_bytes) < 28:
-        raise ValueError(f"{filename} is too small to be valid encrypted AES-GCM")
-
-    # ✅ DO NOT REMOVE THIS (uses your AES key from env)
     decrypted = decrypt_bytes(file_bytes)
 
-    try:
-        raw = json.loads(decrypted.decode("utf-8"))
-    except Exception as e:
-        raise ValueError(f"Invalid JSON after decryption: {str(e)}")
+    print(f"[DEBUG] Decrypted size: {len(decrypted)}")
+    print(f"[DEBUG] First 300 chars:\n{decrypted[:300].decode(errors='ignore')}")
+
+    raw = json.loads(decrypted.decode("utf-8"))
 
     ufdr = db.query(models.UFDRFile).filter(models.UFDRFile.id == ufdr_id).first()
     case_id = ufdr.case_id if ufdr else None
@@ -30,19 +26,23 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
     imported_count = 0
 
     for row in raw:
-        source = (row.get("source") or "").lower()
         data = row.get("data", {})
 
-        if not isinstance(data, dict):
-            continue
+        caller = data.get("CallerNumber") or data.get("Caller")
+        callee = data.get("ReceiverNumber") or data.get("Callee")
 
-        # ✅ Allow multiple key variants
-        caller = data.get("Caller") or data.get("caller") or data.get("CallerNumber")
-        callee = data.get("Callee") or data.get("callee") or data.get("Receiver") or data.get("ReceiverNumber")
+        call_type = data.get("CallType") or data.get("Type")
 
-        timestamp = data.get("Timestamp") or data.get("timestamp")
-        duration = data.get("Duration") or data.get("duration") or 0
-        call_type = data.get("Type") or data.get("type")
+        timestamp = (
+            data.get("CallTimestamp")
+            or data.get("Timestamp")
+        )
+
+        duration = (
+            data.get("CallDuration")
+            or data.get("Duration")
+            or 0
+        )
 
         if not caller or not callee:
             continue
@@ -62,7 +62,7 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
 
         # ✅ Evidence
         if case_id:
-            threat_text = f"CallType={call.call_type}, Caller={call.caller}, Callee={call.callee}"
+            threat_text = f"{call.call_type} | {call.caller} -> {call.callee}"
             evidence = save_evidence(
                 db=db,
                 ufdr_id=ufdr_id,
@@ -74,6 +74,6 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
                 evaluate_and_escalate(db, evidence)
 
     if imported_count == 0:
-        raise ValueError("No valid calls found in decrypted payload")
+        raise ValueError("No valid calls parsed")
 
     db.commit()

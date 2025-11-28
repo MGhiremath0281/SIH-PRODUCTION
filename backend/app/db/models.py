@@ -133,6 +133,50 @@ class MediaFile(Base):
 
     ufdr_file = relationship("UFDRFile", back_populates="media_files")
 
+# ==============================
+# BROWSER HISTORY
+# ==============================
+class BrowserHistory(Base):
+    __tablename__ = "browser_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
+    url = Column(Text)
+    title = Column(Text)
+    visit_time = Column(DateTime)
+
+    ufdr_file = relationship("UFDRFile")
+
+
+# ==============================
+# DOWNLOAD HISTORY
+# ==============================
+class DownloadHistory(Base):
+    __tablename__ = "download_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
+    file_name = Column(Text)
+    url = Column(Text)
+    download_time = Column(DateTime)
+    file_type = Column(String(50))
+
+    ufdr_file = relationship("UFDRFile")
+
+
+# ==============================
+# LOCATION HISTORY
+# ==============================
+class LocationHistory(Base):
+    __tablename__ = "location_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
+    latitude = Column(String(50))
+    longitude = Column(String(50))
+    timestamp = Column(DateTime)
+
+    ufdr_file = relationship("UFDRFile")
 
 # ==============================
 # INTEL

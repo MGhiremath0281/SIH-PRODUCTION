@@ -33,11 +33,6 @@ const Sidebar = () => {
             Cases
           </NavLink>
 
-          <NavLink to="/alerts" className="sidebar-link">
-            <Bell size={18} />
-            Live Alerts
-          </NavLink>
-
           <NavLink to="/ingestion" className="sidebar-link">
             <Database size={18} />
             Ingestion

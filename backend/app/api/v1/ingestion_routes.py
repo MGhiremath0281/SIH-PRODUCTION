@@ -19,26 +19,25 @@ from app.services.security.rbac import require_role
 from app.services.security.audit_logger import log_action
 from app.services.case_code_generator import generate_case_code
 
+# ✅ EXISTING PARSERS
 from app.services.ingestion.chat_parser import parse_chats_json
 from app.services.ingestion.call_parser import parse_calls_json
 from app.services.ingestion.contact_parser import parse_contacts_json
 from app.services.ingestion.media_parser import parse_media_json
 
+# ✅ NEW INTEL PARSERS
+from app.services.ingestion.browser_history_parser import parse_browser_history_json
+from app.services.ingestion.downloads_parser import parse_downloads_json
+from app.services.ingestion.locations_parser import parse_locations_json
 
-# ✅ IMPORTANT: NO PREFIX HERE
 router = APIRouter(tags=["Ingestion"])
 
 
 @router.post("/upload", response_model=UFDRUploadResponse)
 async def upload_ufdr_files(
     files: List[UploadFile] = File(...),
-
-    # Existing case
     case_id: Optional[int] = Query(None),
-
-    # New case option
     case_name: Optional[str] = Query(None),
-
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
@@ -61,7 +60,6 @@ async def upload_ufdr_files(
                 detail="Provide case_id OR case_name for new case"
             )
 
-        # ✅ Auto generate case_code
         case_code = generate_case_code(db)
 
         case = models.Case(
@@ -97,15 +95,19 @@ async def upload_ufdr_files(
     failed = []
 
     # =========================
-    # PROCESS FILES
+    # PROCESS EACH FILE
     # =========================
     for file in files:
+        content = b""
         try:
             content = await file.read()
             print(f"[DEBUG] Uploaded {file.filename} size: {len(content)} bytes")
 
             name = (file.filename or "").lower()
 
+            # -----------------------------------
+            # CORE PARSERS
+            # -----------------------------------
             if "call" in name:
                 parse_calls_json(db, content, file.filename, current_user.id, ufdr.id)
 
@@ -118,6 +120,18 @@ async def upload_ufdr_files(
             elif "media" in name:
                 parse_media_json(db, content, file.filename, current_user.id, ufdr.id)
 
+            # -----------------------------------
+            # NEW INTEL PARSERS
+            # -----------------------------------
+            elif name.endswith("browser_history.json"):
+                parse_browser_history_json(db, content, file.filename, current_user.id, ufdr.id)
+
+            elif name.endswith("downloads.json"):
+                parse_downloads_json(db, content, file.filename, current_user.id, ufdr.id)
+
+            elif name.endswith("locations.json"):
+                parse_locations_json(db, content, file.filename, current_user.id, ufdr.id)
+
             else:
                 failed.append(f"{file.filename}: Unsupported file type")
                 continue
@@ -125,13 +139,14 @@ async def upload_ufdr_files(
             processed.append(file.filename)
 
         except Exception as e:
+            print(f"[ERROR] {file.filename} failed: {str(e)}")
             db.rollback()
             failed.append(f"{file.filename}: {str(e)}")
 
     # =========================
-    # IF NOTHING PROCESSED → CLEANUP
+    # FAIL SAFE CLEANUP ONLY IF TOTAL FAILURE
     # =========================
-    if not processed:
+    if len(processed) == 0:
         try:
             db.delete(ufdr)
             db.commit()
@@ -144,7 +159,7 @@ async def upload_ufdr_files(
         )
 
     # =========================
-    # AUDIT LOG
+    # AUDIT LOGGING
     # =========================
     try:
         log_action(
@@ -154,12 +169,13 @@ async def upload_ufdr_files(
             action="UFDR_UPLOAD",
             details=f"CASE={case.id},UFDR={ufdr.id},FILES={processed},FAILED={failed}"
         )
-    except:
-        pass
+    except Exception as e:
+        print(f"[WARN] Audit log failed: {e}")
 
-    # ✅ MATCHES UFDRUploadResponse SCHEMA
     return {
         "ufdr_id": ufdr.id,
         "filename": ufdr.filename,
-        "message": f"{len(processed)} files uploaded, {len(failed)} failed"
+        "message": f"{len(processed)} files uploaded, {len(failed)} failed",
+        "processed_files": processed,
+        "failed_files": failed,
     }
