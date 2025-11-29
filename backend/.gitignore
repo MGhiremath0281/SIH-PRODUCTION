@@ -1,0 +1,27 @@
+env/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite3
+*.log
+*.dll
+*.lib
+*.so
+*.bin
+
+# IDE files
+.vscode/
+.idea/
+.DS_Store
+
+# Node junk
+node_modules/
+
+# Python packages
+backend/env/
+backend/Lib/
+backend/Include/
+backend/Scripts/
