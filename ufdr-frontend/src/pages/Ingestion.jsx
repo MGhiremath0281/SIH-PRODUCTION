@@ -31,9 +31,10 @@ export default function Ingestion() {
   const [status, setStatus] = useState("");
   
   // Logic for validation and button state
-  const isNewCase = !caseId && caseName;
   const isExistingCase = Boolean(caseId);
+  const isNewCase = !caseId && caseName;
   const isFormValid = files.length > 0 && (isExistingCase || isNewCase);
+
 
   // Calculate total file size only when the files array changes
   const totalFileSize = useMemo(() => {
@@ -125,12 +126,16 @@ export default function Ingestion() {
           {/* Case ID / Case Name Inputs */}
           <div style={s.inputGroup}>
             <input
-              placeholder="Existing Case ID (e.g., CASE-2025-123)"
-              value={caseId}
-              onChange={(e) => setCaseId(e.target.value)}
-              style={s.textInput}
-              disabled={Boolean(caseName)} 
-            />
+            placeholder="Existing Case ID (numeric)"
+            value={caseId}
+            onChange={(e) => {
+            const value = e.target.value;
+            if (/^\d*$/.test(value)) setCaseId(value); // only allow digits
+            }}
+            style={s.textInput}
+            disabled={Boolean(caseName)}
+          />
+
             <div style={s.inputSeparator}>OR</div>
             <input
               placeholder="New Case Name"
