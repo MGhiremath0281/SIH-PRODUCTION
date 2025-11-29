@@ -292,16 +292,3 @@ class Notification(Base):
     is_read = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-class ReportDownload(Base):
-    __tablename__ = "report_downloads"
-
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"))
-    case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"))
-
-    report_type = Column(String(100))  # e.g. CASE_PDF
-    downloaded_at = Column(DateTime, default=datetime.utcnow)
-
-    # Optional relationships (not mandatory)
-    user = relationship("User")
-    case = relationship("Case")
