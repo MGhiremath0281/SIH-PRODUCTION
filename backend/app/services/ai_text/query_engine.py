@@ -91,6 +91,19 @@ def build_prompt(
     tables_case_str = ", ".join(tables_case) if tables_case else "None"
     tables_ufdr_str = ", ".join(tables_ufdr) if tables_ufdr else "None"
 
+    # ---------------------------
+    # IMPORTANT FIX:
+    # Only enforce ufdr_id if provided
+    # ---------------------------
+    ufdr_filter_rule = (
+        f"- Tables with ufdr_id: {tables_ufdr_str}\n"
+        f"  Restrict results to ufdr_id = '{ufdr_id}'.\n"
+        if ufdr_id not in [None, "", "None", "null"]
+        else
+        f"- Tables with ufdr_id: {tables_ufdr_str}\n"
+        f"  Do NOT add ufdr_id filter unless user explicitly mentions UFDR.\n"
+    )
+
     prompt = f"""
 You are a PostgreSQL SQL generator. Output ONLY valid SQL (no markdown, no explanation, no comments).
 
@@ -101,8 +114,7 @@ FILTER RULES:
 - Tables with case_id: {tables_case_str}
   Always restrict results to case_id = '{case_id}'.
 
-- Tables with ufdr_id: {tables_ufdr_str}
-  Always restrict results to ufdr_id = '{ufdr_id}'.
+{ufdr_filter_rule}
 
 Rules:
 - If WHERE exists → append filters using AND.
@@ -113,6 +125,7 @@ Rules:
 - Output only pure SQL terminated with a single semicolon (;).
 """
     return prompt
+
 
 
 def ask_gemini_raw(question: str, prompt: str) -> str:
@@ -227,37 +240,68 @@ engine = create_engine(DATABASE_URL, future=True)
 def _execute_sql_blocking(sql: str, row_limit: int = MAX_ROWS_RETURN) -> Dict[str, Any]:
     """
     Blocking SQL execution function run in a worker thread.
-    Enforces a row cap to prevent huge memory usage.
+    Handles JSONB lists/dicts safely.
     """
+    if not isinstance(sql, str):
+        raise TypeError("SQL must be a raw string, not a TextClause")
+
     try:
         with engine.connect() as conn:
-            if not isinstance(sql, str):
-                raise TypeError("SQL must be a raw string, not a TextClause")
             result: Result = conn.execute(text(sql))
             cols = list(result.keys())
-            rows = result.fetchmany(row_limit + 1)  # fetch one extra to detect truncation
 
-            truncated = False
-            if len(rows) > row_limit:
-                truncated = True
+            rows = result.fetchmany(row_limit + 1)
+            truncated = len(rows) > row_limit
+            if truncated:
                 rows = rows[:row_limit]
 
             output = []
+
             for row in rows:
                 row_dict = {}
+
                 for col, val in zip(cols, row):
-                    # serialize known types safely
+
+                    # ---- FIX: HANDLE LIST / DICT FIRST ----
+                    if isinstance(val, (list, dict)):
+                        row_dict[col] = val
+                        continue
+
+                    # ---- BYTE TYPES ----
                     if isinstance(val, (bytes, bytearray)):
                         row_dict[col] = val.decode(errors="ignore")
-                    elif pd.isna(val):
+                        continue
+
+                    # ---- NULL / NaN CHECK ----
+                    if val is None:
                         row_dict[col] = None
-                    elif isinstance(val, (int, float, bool, str)):
+                        continue
+
+                    # Avoid Pandas isna() on lists or objects
+                    try:
+                        if pd.isna(val):
+                            row_dict[col] = None
+                            continue
+                    except Exception:
+                        # pd.isna(val) fails for arrays → fallback
                         row_dict[col] = val
-                    else:
-                        row_dict[col] = str(val)
+                        continue
+
+                    # ---- BASIC TYPES ----
+                    if isinstance(val, (int, float, bool, str)):
+                        row_dict[col] = val
+                        continue
+
+                    # ---- FALLBACK ----
+                    row_dict[col] = str(val)
+
                 output.append(row_dict)
 
-            return {"columns": cols, "rows": output, "truncated": truncated}
+            return {
+                "columns": cols,
+                "rows": output,
+                "truncated": truncated,
+            }
 
     except SQLAlchemyError:
         logger.exception("SQL execution error for SQL: %s", sql)

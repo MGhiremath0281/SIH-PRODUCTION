@@ -214,24 +214,6 @@ class AuditLog(Base):
     user = relationship("User", back_populates="audit_logs")
 
 
-# ==============================
-# BASIC EVIDENCE
-# ==============================
-class Evidence(Base):
-    __tablename__ = "evidence"
-
-    id = Column(Integer, primary_key=True)
-    case_id = Column(Integer, ForeignKey("cases.id", ondelete="CASCADE"))
-    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
-
-    source_type = Column(String(50))
-    source_id = Column(Integer)
-
-    keyword = Column(String(255))
-    risk_level = Column(String(50))
-
-    snippet = Column(Text)
-    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 # ==============================
