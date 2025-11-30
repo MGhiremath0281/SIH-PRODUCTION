@@ -1,8 +1,5 @@
-# app/api/v1/evidence_routes.py
-
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-
 from app.db.session import get_db
 from app.db import models
 from app.services.security.auth_service import get_current_user
@@ -23,24 +20,15 @@ def get_evidence(
         .all()
     )
 
-    results = []
-
-    for r in rows:
-        raw_severity = (r.severity or "").upper().strip()
-
-        # ✅ STRICT NORMALIZATION
-        if raw_severity == "HIGH":
-            final_severity = "HIGH"
-        else:
-            final_severity = "LOW"
-
-        results.append({
+    return [
+        {
             "id": r.id,
             "type": r.evidence_type,
-            "severity": final_severity,   # ✅ Always HIGH or LOW only
+            "severity": r.severity,   # now CRITICAL / HIGH / MEDIUM / LOW
             "keyword": r.keyword,
             "content": r.content,
             "detected_at": r.detected_at,
-        })
-
-    return results
+        }
+        for r in rows
+    ]
+ 

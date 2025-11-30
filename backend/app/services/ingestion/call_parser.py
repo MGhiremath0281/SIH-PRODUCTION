@@ -5,7 +5,6 @@ from app.db import models
 from app.services.crypto.aes_decryptor import decrypt_bytes
 from app.services.ingestion.metadata_extractor import normalize_timestamp
 from app.services.evidence.evidence_engine import save_evidence
-from app.services.evidence.escalation_engine import evaluate_and_escalate
 
 
 def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
