@@ -21,6 +21,7 @@ from app.api.v1 import (
     query_routes,
 )
 
+# Create tables
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title=settings.PROJECT_NAME)
@@ -64,7 +65,14 @@ app.include_router(alerts_routes.router, prefix=f"{settings.API_V1_PREFIX}", tag
 app.include_router(case_notes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Notes"])
 app.include_router(notifications.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Notifications"])
 
-app.include_router(query_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Query NLP"])
+# ===========================
+# AI QUERY ROUTER (CORRECT)
+# ===========================
+app.include_router(
+    query_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}/query",
+    tags=["AI Query"]
+)
 
 @app.get("/")
 def read_root():

@@ -9,6 +9,7 @@ import {
   Folder,
   Map
 } from "lucide-react";
+
 // FIX: Import NavLink for active link styling
 import { NavLink } from "react-router-dom"; 
 
@@ -22,7 +23,7 @@ const Sidebar = () => {
         </div>
 
         <nav className="sidebar-nav">
-          {/* FIX: Replaced <a> with NavLink */}
+
           <NavLink to="/officer-dashboard" className="sidebar-link">
             <LayoutDashboard size={18} />
             Officer Dashboard
@@ -38,9 +39,10 @@ const Sidebar = () => {
             Ingestion
           </NavLink>
 
-          <NavLink to="/nl-query" className="sidebar-link">
-            <FileText size={18} />
-            NL Query
+          {/* ⭐ UPDATED: NEW AI QUERY ENGINE ROUTE ⭐ */}
+          <NavLink to="/ai-query" className="sidebar-link">
+            <MessageCircle size={18} />
+            AI Query Engine
           </NavLink>
 
           <NavLink to="/reports" className="sidebar-link">
@@ -52,6 +54,7 @@ const Sidebar = () => {
 
       {/* --- BOTTOM SECTION --- */}
       <div className="sidebar-footer">
+
         <NavLink to="/evidence" className="sidebar-link">
           <Folder size={18} />
           Evidence
@@ -61,6 +64,7 @@ const Sidebar = () => {
           <Map size={18} />
           Heatmap
         </NavLink>
+
       </div>
     </div>
   );

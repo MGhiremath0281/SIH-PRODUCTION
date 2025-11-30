@@ -9,7 +9,7 @@ import Cases from "./pages/Cases";
 import CaseDetail from "./pages/CaseDetail";
 import Alerts from "./pages/Alerts";
 import Ingestion from "./pages/Ingestion";
-import QueryPage from "./pages/Query";
+import QueryPage from "./pages/Query";   // ✅ AI Query Engine Page
 import Reports from "./pages/Reports";
 import Notifications from "./pages/Notifications";
 import OfficerHeatmap from "./pages/OfficerHeatmap";
@@ -40,6 +40,7 @@ export default function App() {
       {showAuthenticatedLayout && <Sidebar />}
 
       <main className={showAuthenticatedLayout ? "content-area" : "full-width-content"}>
+        
         {/* Topbar */}
         {showAuthenticatedLayout && (
           <TopBar
@@ -49,38 +50,43 @@ export default function App() {
         )}
 
         <Routes>
-          {/* ===== Public ===== */}
+          {/* ===== Public Route ===== */}
           <Route path="/login" element={<Login />} />
 
-          {/* ===== Root Redirect (Directs to Officer Dashboard) ===== */}
+          {/* ===== Root Redirect ===== */}
           <Route path="/" element={<Navigate to="/officer-dashboard" replace />} />
+
+          {/* ===== Protected Routes ===== */}
           
-          {/* ===== Core Protected Routes ===== */}
-          
+          {/* CASES */}
           <Route path="/cases" element={<PrivateRoute><Cases /></PrivateRoute>} />
           <Route path="/cases/:caseId" element={<PrivateRoute><CaseDetail /></PrivateRoute>} />
 
-          {/* ✅ Evidence Routes (FIXED) */}
+          {/* EVIDENCE */}
           <Route path="/evidence" element={<PrivateRoute><Evidence /></PrivateRoute>} />
           <Route path="/evidence/:caseId" element={<PrivateRoute><Evidence /></PrivateRoute>} />
           <Route path="/cases/:caseId/evidence" element={<PrivateRoute><Evidence /></PrivateRoute>} />
 
-          {/* ===== Other Modules ===== */}
+          {/* MODULES */}
           <Route path="/alerts" element={<PrivateRoute><Alerts /></PrivateRoute>} />
           <Route path="/ingestion" element={<PrivateRoute><Ingestion /></PrivateRoute>} />
-          <Route path="/query" element={<PrivateRoute><QueryPage /></PrivateRoute>} />
-          <Route path="/nl-query" element={<PrivateRoute><QueryPage /></PrivateRoute>} />
+
+          {/* ⭐ AI QUERY ENGINE ⭐ */}
+          <Route path="/ai-query" element={<PrivateRoute><QueryPage /></PrivateRoute>} />
+          
+          {/* Old duplicate route removed:
+              <Route path="/nl-query" ... > */}
+
           <Route path="/reports" element={<PrivateRoute><Reports /></PrivateRoute>} />
           <Route path="/notifications" element={<PrivateRoute><Notifications /></PrivateRoute>} />
           <Route path="/heatmap" element={<PrivateRoute><OfficerHeatmap /></PrivateRoute>} />
 
-          {/* ===== Officer Dashboard (This is the target route) ===== */}
+          {/* OFFICER DASHBOARD */}
           <Route path="/officer-dashboard" element={<PrivateRoute><OfficerDashboard /></PrivateRoute>} />
           <Route path="/officer-dashboard/:caseId" element={<PrivateRoute><OfficerDashboard /></PrivateRoute>} />
 
-          {/* ===== Fallback (Redirect to Officer Dashboard if an unknown path is hit) ===== */}
-          {/* Change: Fallback now points to /officer-dashboard instead of /, which now redirects itself. */}
-          <Route path="*" element={<Navigate to="/officer-dashboard" replace />} /> 
+          {/* FALLBACK */}
+          <Route path="*" element={<Navigate to="/officer-dashboard" replace />} />
         </Routes>
       </main>
     </div>
