@@ -13,7 +13,7 @@ from app.api.v1 import (
     ingestion_routes,
     officer_heatmap,
     case_charts,
-    evidence_routes,
+    evidence_routes,      # <-- Evidence route (NO extra prefix inside)
     alerts_routes,
     officer_dashboard,
     case_notes,
@@ -49,24 +49,79 @@ app.include_router(
 # ===========================
 # OTHER ROUTES
 # ===========================
-app.include_router(ingestion_routes.router, prefix=f"{settings.API_V1_PREFIX}/ingestion", tags=["Ingestion"])
-app.include_router(reporting_routes.router, prefix=f"{settings.API_V1_PREFIX}/reports", tags=["Reports"])
+app.include_router(
+    ingestion_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}/ingestion",
+    tags=["Ingestion"]
+)
 
-app.include_router(case_routes.router, prefix=f"{settings.API_V1_PREFIX}/cases", tags=["Cases"])
-app.include_router(case_dashboard.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Dashboard"])
-app.include_router(case_charts.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Charts"])
+app.include_router(
+    reporting_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}/reports",
+    tags=["Reports"]
+)
 
-app.include_router(officer_heatmap.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Officer Heatmap"])
-app.include_router(officer_dashboard.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Officer Dashboard"])
+app.include_router(
+    case_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}/cases",
+    tags=["Cases"]
+)
 
-app.include_router(evidence_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Evidence"])
-app.include_router(alerts_routes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Alerts"])
+app.include_router(
+    case_dashboard.router,
+    prefix=f"{settings.API_V1_PREFIX}",
+    tags=["Case Dashboard"]
+)
 
-app.include_router(case_notes.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Case Notes"])
-app.include_router(notifications.router, prefix=f"{settings.API_V1_PREFIX}", tags=["Notifications"])
+app.include_router(
+    case_charts.router,
+    prefix=f"{settings.API_V1_PREFIX}",
+    tags=["Case Charts"]
+)
+
+app.include_router(
+    officer_heatmap.router,
+    prefix=f"{settings.API_V1_PREFIX}",
+    tags=["Officer Heatmap"]
+)
+
+app.include_router(
+    officer_dashboard.router,
+    prefix=f"{settings.API_V1_PREFIX}",
+    tags=["Officer Dashboard"]
+)
 
 # ===========================
-# AI QUERY ROUTER (CORRECT)
+# FIXED EVIDENCE ROUTER (BEST OPTION)
+# ===========================
+# evidence_routes.py MUST NOT have prefix="/evidence"
+# only mounted here:
+app.include_router(
+    evidence_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}/evidence",
+    tags=["Evidence"]
+)
+
+app.include_router(
+    alerts_routes.router,
+    prefix=f"{settings.API_V1_PREFIX}",
+    tags=["Alerts"]
+)
+
+app.include_router(
+    case_notes.router,
+    prefix=f"{settings.API_V1_PREFIX}",
+    tags=["Case Notes"]
+)
+
+app.include_router(
+    notifications.router,
+    prefix=f"{settings.API_V1_PREFIX}",
+    tags=["Notifications"]
+)
+
+# ===========================
+# AI QUERY ROUTER
 # ===========================
 app.include_router(
     query_routes.router,

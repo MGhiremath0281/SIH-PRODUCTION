@@ -1,21 +1,19 @@
 import {
   LayoutDashboard,
   FolderOpen,
-  Bell,
   Database,
-  FileText,
   ClipboardList,
   MessageCircle,
-  Folder,
-  Map
+  Map,
+  FileText
 } from "lucide-react";
 
-// FIX: Import NavLink for active link styling
-import { NavLink } from "react-router-dom"; 
+import { NavLink } from "react-router-dom";
 
 const Sidebar = () => {
   return (
     <div className="sidebar">
+
       {/* --- TOP SECTION --- */}
       <div>
         <div className="sidebar-header">
@@ -39,7 +37,6 @@ const Sidebar = () => {
             Ingestion
           </NavLink>
 
-          {/* ⭐ UPDATED: NEW AI QUERY ENGINE ROUTE ⭐ */}
           <NavLink to="/ai-query" className="sidebar-link">
             <MessageCircle size={18} />
             AI Query Engine
@@ -56,7 +53,7 @@ const Sidebar = () => {
       <div className="sidebar-footer">
 
         <NavLink to="/evidence" className="sidebar-link">
-          <Folder size={18} />
+          <FileText size={18} />
           Evidence
         </NavLink>
 

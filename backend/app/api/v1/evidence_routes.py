@@ -1,34 +1,66 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db import models
-from app.services.security.auth_service import get_current_user
+from sqlalchemy import text
+import json
 
-router = APIRouter(prefix="/evidence", tags=["Evidence"])
+router = APIRouter(tags=["Evidence"])
+
+# ================================
+# SAVE ANALYSIS
+# ================================
+@router.post("/save-analysis")
+def save_analysis(payload: dict, db: Session = Depends(get_db)):
+    try:
+        item = models.AnalysisReport(
+            case_id=int(payload["case_id"]),
+            ufdr_id=int(payload["ufdr_id"]) if payload["ufdr_id"] else None,
+            query_text=payload["query_text"],
+            sql_raw=payload["sql_raw"],
+            sql_final=payload["sql_final"],
+            result_rows=payload["result_rows"],      # JSONB
+            selected_rows=payload["selected_rows"],  # JSONB
+            notes=payload["notes"],
+        )
+
+        db.add(item)
+        db.commit()
+        db.refresh(item)
+
+        return {"status": "success", "analysis_id": item.id}
+
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to save analysis: {e}")
 
 
-@router.get("/case/{case_id}")
-def get_evidence(
-    case_id: int,
-    db: Session = Depends(get_db),
-    user=Depends(get_current_user)
-):
-    rows = (
-        db.query(models.EvidenceFlag)
-        .filter_by(case_id=case_id)
-        .order_by(models.EvidenceFlag.detected_at.desc())
-        .all()
-    )
+# ================================
+# LIST EVIDENCE BY CASE
+# ================================
+@router.get("/list/{case_id}")
+def list_evidence(case_id: int, db: Session = Depends(get_db)):
+    try:
+        sql = text("""
+            SELECT id, case_id, ufdr_id, query_text, sql_raw, sql_final,
+                   result_rows, selected_rows, notes, created_at
+            FROM analysis_reports
+            WHERE case_id = :cid
+            ORDER BY id DESC;
+        """)
 
-    return [
-        {
-            "id": r.id,
-            "type": r.evidence_type,
-            "severity": r.severity,   # now CRITICAL / HIGH / MEDIUM / LOW
-            "keyword": r.keyword,
-            "content": r.content,
-            "detected_at": r.detected_at,
-        }
-        for r in rows
-    ]
- 
+        rows = db.execute(sql.bindparams(cid=case_id)).mappings().all()
+
+        # Convert JSONB columns from strings to Python lists/dicts
+        parsed = []
+        for r in rows:
+            parsed.append({
+                **r,
+                "result_rows": r["result_rows"] or [],
+                "selected_rows": r["selected_rows"] or [],
+            })
+
+        return {"evidence": parsed}
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to list evidence: {e}")

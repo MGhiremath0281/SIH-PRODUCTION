@@ -1,67 +1,60 @@
-from datetime import datetime
-from app.db import models
-from app.services.evidence.threat_keywords import THREAT_KEYWORDS
+import json
+import logging
+from app.core.config import settings
+
+logger = logging.getLogger("evidence_engine")
+logger.setLevel(logging.INFO)
 
 
-SEVERITY_ORDER = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+class EvidenceEngine:
 
+    @staticmethod
+    def save_analysis(
+        db,
+        case_id: str,
+        ufdr_id: str,
+        query_text: str,
+        sql_raw: str,
+        sql_final: str,
+        result_rows: list,
+        selected_rows: list,
+        notes: str
+    ):
+        """
+        Save AI query analysis into analysis_reports table.
+        """
+        from app.db import models
 
-def get_severity(category: str):
-    """Normalize severity"""
-    cat = category.upper().strip()
-    return cat if cat in SEVERITY_ORDER else "LOW"
+        new_item = models.AnalysisReport(
+            case_id=case_id,
+            ufdr_id=ufdr_id,
+            query_text=query_text,
+            sql_raw=sql_raw,
+            sql_final=sql_final,
+            result_rows=json.dumps(result_rows),
+            selected_rows=json.dumps(selected_rows),
+            notes=notes,
+        )
+
+        db.add(new_item)
+        db.flush()
+
+        return {"analysis_id": new_item.id}
 
 
 def save_evidence(db, ufdr_id, case_id, message_id, text):
-    """Unified threat detection + severity + escalation"""
+    """
+    Legacy evidence saving used during ingestion.
+    """
+    from app.db import models
 
-    if not text:
-        return []
+    ev = models.Evidence(
+        case_id=case_id,
+        ufdr_id=ufdr_id,
+        message_id=message_id,
+        evidence_text=text,
+    )
 
-    lowered = text.lower()
-    detected_items = []
-
-    # Detect ALL matching keywords
-    for category, keywords in THREAT_KEYWORDS.items():
-        for word in keywords:
-            if word in lowered:
-
-                severity = get_severity(category)
-
-                ev = models.EvidenceFlag(
-                    ufdr_id=ufdr_id,
-                    case_id=case_id,
-                    message_id=message_id,
-                    evidence_type=category,
-                    threat_level=severity,
-                    keyword=word,
-                    content=text,
-                    severity=severity,
-                    detected_at=datetime.utcnow()
-                )
-
-                db.add(ev)
-                db.flush()   # ensure IDs exist
-
-                # Create live alert
-                alert = models.LiveAlert(
-                    case_id=case_id,
-                    ufdr_id=ufdr_id,
-                    alert_type=severity,
-                    message=f"Threat detected: {word} ({severity})"
-                )
-                db.add(alert)
-
-                # AUTO-ESCALATION RULE
-                if severity in ["CRITICAL", "HIGH"]:
-                    notif = models.Notification(
-                        user_id=1,
-                        title="🚨 High Risk Evidence Detected",
-                        message=f"Evidence #{ev.id} flagged as {severity}"
-                    )
-                    db.add(notif)
-
-                detected_items.append(ev)
-
-    db.commit()
-    return detected_items
+    db.add(ev)
+    db.flush()
+    return ev

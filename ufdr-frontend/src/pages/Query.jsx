@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo } from "react";
 import axios from "axios";
 import {
     AreaChart, Area, BarChart, Bar,
@@ -87,13 +87,19 @@ export default function AdvancedForensicQuery() {
     const [sqlFinal, setSqlFinal] = useState("");
     const [rows, setRows] = useState([]);
     const [columns, setColumns] = useState([]);
-    const [graphData, setGraphData] = useState([]);
     const [loading, setLoading] = useState(false);
+    // --- For Evidence Saving ---
+    const [selectedRows, setSelectedRows] = useState([]);
+    const [notes, setNotes] = useState("");
+
 
     const { message, showStatus } = useStatus();
 
+    // --- Memoized graph data to prevent infinite re-renders ---
+    const graphData = useMemo(() => processGraphData(rows), [rows]);
+
     // --------------------------------------------------
-    // 1. LOAD CASE DETAILS + UFDR FILES (BUSINESS LOGIC UNCHANGED)
+    // 1. LOAD CASE DETAILS + UFDR FILES
     // --------------------------------------------------
     const loadCase = useCallback(async () => {
         if (!caseId.trim()) {
@@ -123,7 +129,8 @@ export default function AdvancedForensicQuery() {
             setCaseDetails(detail.data);
 
             const ufdr = await axios.get(`${API}/cases/${caseId}/ufdr-files`);
-            setUfdrFiles(ufdr.data.ufdr_files);
+            // Ensure ufdr_files is an array, defaulting to an empty array if not present
+            setUfdrFiles(ufdr.data.ufdr_files || []);
 
             setCaseValid(true);
             showStatus(`Case ${caseId} Loaded Successfully.`, 'success');
@@ -137,7 +144,7 @@ export default function AdvancedForensicQuery() {
     }, [caseId, showStatus]);
 
     // --------------------------------------------------
-    // 2. RUN AI QUERY (BUSINESS LOGIC UNCHANGED)
+    // 2. RUN AI QUERY
     // --------------------------------------------------
     const runQuery = useCallback(async () => {
         if (!caseValid) return showStatus("Validate the case ID first.", 'error');
@@ -147,7 +154,6 @@ export default function AdvancedForensicQuery() {
         setSqlFinal("");
         setRows([]);
         setColumns([]);
-        setGraphData([]);
 
         try {
             const payload = {
@@ -168,10 +174,10 @@ export default function AdvancedForensicQuery() {
             if (resultRows.length > 0) {
                 // --- Graph Data Generation (Using the dedicated function) ---
                 const gd = processGraphData(resultRows);
-                setGraphData(gd);
 
+                // Find the numeric key for status message (safely accessed)
                 const numericKey = Object.keys(resultRows[0] || {}).find(
-                    (k) => !isNaN(Number(resultRows[0][k])) && rows[0][k] !== null
+                    (k) => !isNaN(Number(resultRows[0][k])) && resultRows[0][k] !== null
                 );
 
                 if (gd.length > 0) {
@@ -191,25 +197,73 @@ export default function AdvancedForensicQuery() {
     }, [caseValid, caseId, ufdrId, question, showStatus]);
 
     // --------------------------------------------------
-    // UI STYLES (Light Green/Teal Professional Dark Theme)
+    // 3. Checkbox Handler
     // --------------------------------------------------
-    const accentColorPrimary = '#00BCD4'; // Teal/Cyan - Code/Data
-    const accentColorSecondary = '#8BC34A'; // Light Green/Lime - Action/Success
-    const darkBg = '#1F2428'; // Dark Charcoal
-    const cardBg = '#2C313A'; // Slightly Lighter Dark Gray
-    const textColor = '#E0E6F0'; // Off-white text
+    const handleRowSelect = useCallback((i) => {
+        setSelectedRows(prev => {
+            if (prev.includes(i)) {
+                return prev.filter(x => x !== i);
+            } else {
+                return [...prev, i];
+            }
+        });
+    }, []);
 
-    // Check if the initial query returned data with a categorical key (needed for Bar charts)
+    // --------------------------------------------------
+    // 4. SAVE ANALYSIS (UNMODIFIED LOGIC)
+    // --------------------------------------------------
+    const saveAnalysis = useCallback(async () => {
+        if (selectedRows.length === 0) {
+            showStatus("Select at least 1 row to save as evidence.", "error");
+            return;
+        }
+
+        const selectedData = selectedRows.map(i => rows[i]);
+
+        const payload = {
+            case_id: caseId,
+            ufdr_id: ufdrId || null,
+            query_text: question,
+            sql_raw: sqlFinal,
+            sql_final: sqlFinal,
+            result_rows: rows,
+            selected_rows: selectedData,
+            notes: notes
+        };
+
+        try {
+            await axios.post(
+                "http://localhost:8000/api/v1/evidence/save-analysis",
+                payload
+            );
+
+            showStatus("Evidence saved successfully.", "success");
+
+            setNotes("");
+            setSelectedRows([]);
+
+        } catch (error) {
+            console.error("Save analysis failed:", error);
+            showStatus("Failed to save evidence.", "error");
+        }
+    }, [selectedRows, rows, caseId, ufdrId, question, sqlFinal, notes, showStatus]);
+
+    // --------------------------------------------------
+    // UI STYLES & RENDER
+    // --------------------------------------------------
+    const accentColorPrimary = '#00BCD4';
+    const accentColorSecondary = '#8BC34A';
+    const darkBg = '#1F2428';
+    const cardBg = '#2C313A';
+    const textColor = '#E0E6F0';
+
     const hasCategoricalKey = graphData.length > 0 && Object.keys(rows[0] || {}).find(
         (k) => isNaN(Number(rows[0][k])) && rows[0][k] !== null
     );
 
     return (
         <div className="container">
-
-            {/* Injecting CSS styles for a Professional Dark Dashboard Theme */}
             <style>{`
-                /* --- GLOBAL & DARK MODE STYLES --- */
                 body {
                     background-color: ${darkBg};
                     color: ${textColor};
@@ -238,8 +292,6 @@ export default function AdvancedForensicQuery() {
                     font-weight: 600;
                     color: ${accentColorSecondary};
                 }
-
-                /* --- STATUS BAR STYLES --- */
                 .status-bar {
                     padding: 15px 20px;
                     border-radius: 6px;
@@ -251,9 +303,6 @@ export default function AdvancedForensicQuery() {
                 .status-info { background: #323741; border: 1px solid ${accentColorPrimary}; color: ${accentColorPrimary}; }
                 .status-success { background: #32402F; border: 1px solid ${accentColorSecondary}; color: ${accentColorSecondary}; }
                 .status-error { background: #5E3232; border: 1px solid #E57373; color: #E57373; }
-
-
-                /* --- COLUMNATED LAYOUT STYLES --- */
                 .dashboard-grid {
                     display: grid;
                     grid-template-columns: 1fr 2fr;
@@ -269,8 +318,6 @@ export default function AdvancedForensicQuery() {
                     flex-direction: column;
                     gap: 30px;
                 }
-                
-                /* --- CARD STYLES --- */
                 .card {
                     background: ${cardBg};
                     padding: 25px;
@@ -289,8 +336,6 @@ export default function AdvancedForensicQuery() {
                     align-items: center;
                     gap: 10px;
                 }
-
-                /* --- FORM & BUTTON STYLES --- */
                 .btn { 
                     padding: 12px 20px;
                     background: ${accentColorPrimary}; 
@@ -320,7 +365,6 @@ export default function AdvancedForensicQuery() {
                     width: 100%;
                     align-items: center;
                 }
-                
                 input, select, textarea {
                     width: 100%;
                     padding: 12px; 
@@ -337,8 +381,6 @@ export default function AdvancedForensicQuery() {
                     outline: none;
                     box-shadow: 0 0 0 2px rgba(139, 195, 74, 0.5); 
                 }
-
-                /* Preformatted SQL Output */
                 pre {
                     background: #0D1117; 
                     padding: 15px;
@@ -353,8 +395,6 @@ export default function AdvancedForensicQuery() {
                     flex-grow: 1;
                     min-height: 100px;
                 }
-                
-                /* Table Styles */
                 .table-container {
                     max-height: 450px; 
                     overflow-y: auto; 
@@ -382,9 +422,6 @@ export default function AdvancedForensicQuery() {
                 }
                 tr:nth-child(even) td { background: #323741; }
                 tr:hover td { background: #424752; }
-
-
-                /* Chart specific styles */
                 .recharts-cartesian-axis-line, .recharts-cartesian-grid line {
                     stroke: #4A515E !important; 
                 }
@@ -393,22 +430,16 @@ export default function AdvancedForensicQuery() {
                 }
             `}</style>
 
-            {/* ================= TITLE ================= */}
             <h1>Advanced AI Forensic Query Dashboard</h1>
 
-            {/* ================= STATUS MESSAGE BAR ================= */}
             {message && (
                 <div className={`status-bar status-${message.type}`}>
                     {message.text}
                 </div>
             )}
 
-            {/* --- DASHBOARD GRID LAYOUT START (1fr 2fr) --- */}
             <div className="dashboard-grid">
-
-                {/* ================= LEFT COLUMN: LOAD CASE & OVERVIEW (1fr) ================= */}
                 <div className="input-group-col">
-                    {/* Load Case Data */}
                     <QuerySection title="Case File Loader">
                         <label className="label" htmlFor="case-id">Enter Case ID</label>
                         <div className="btn-group">
@@ -430,7 +461,6 @@ export default function AdvancedForensicQuery() {
                         </div>
                     </QuerySection>
 
-                    {/* Case Overview */}
                     {caseValid && caseDetails && (
                         <QuerySection title="Case Overview" isTall={true}>
                             <div className="table-container" style={{ flexGrow: 1 }}>
@@ -449,9 +479,7 @@ export default function AdvancedForensicQuery() {
                     )}
                 </div>
 
-                {/* ================= RIGHT COLUMN: AI QUERY & SQL OUTPUT (2fr) ================= */}
                 <div className="input-group-col">
-                    {/* Run AI Query */}
                     {caseValid && (
                         <QuerySection title="Natural Language Query Input" isTall={true}>
                             <label className="label" htmlFor="ufdr-select">Select UFDR File (Optional Scope)</label>
@@ -461,9 +489,9 @@ export default function AdvancedForensicQuery() {
                                 onChange={(e) => setUfdrId(e.target.value)}
                             >
                                 <option value="">All UFDR Files (Comprehensive Search)</option>
-                                {ufdrFiles.map((f) => (
+                                {ufdrFiles.filter(f => f && f.id).map((f) => (
                                     <option key={f.id} value={f.id}>
-                                        {f.id} — {f.filename}
+                                        {f.id} — {f.filename || 'No Filename'}
                                     </option>
                                 ))}
                             </select>
@@ -481,7 +509,6 @@ export default function AdvancedForensicQuery() {
                                 {loading ? "Processing AI Request..." : "Run Forensic Query"}
                             </button>
 
-                            {/* Generated SQL Query */}
                             {sqlFinal && (
                                 <div style={{ marginTop: '20px', flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
                                     <h2 className="card-title" style={{ marginTop: '0', fontSize: '18px', color: accentColorSecondary, borderBottom: '1px dotted #4A515E' }}>
@@ -494,19 +521,21 @@ export default function AdvancedForensicQuery() {
                     )}
                 </div>
             </div>
-            {/* --- DASHBOARD GRID LAYOUT END --- */}
 
-            {/* ================= GRAPHS: VISUAL ANALYSIS (Full Width, 2-column grid) ================= */}
             {graphData.length > 0 && (
                 <div className="full-width-section" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '30px', marginTop: '30px' }}>
-
-                    {/* Area Chart: Trend Over Sequence/Time */}
                     <QuerySection title="Sequential Trend Analysis">
                         <p style={{ color: textColor, marginBottom: '15px', fontWeight: '400', fontSize: '14px' }}>
                             Visualizing the flow of numeric values over the record index (time or sequence).
                         </p>
                         <ResponsiveContainer width="100%" height={300}>
                             <AreaChart data={graphData} margin={{ top: 10, right: 30, left: 20, bottom: 5 }}>
+                                <defs>
+                                    <linearGradient id="colorTrend" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="5%" stopColor={accentColorPrimary} stopOpacity={0.8}/>
+                                        <stop offset="95%" stopColor={accentColorPrimary} stopOpacity={0}/>
+                                    </linearGradient>
+                                </defs>
                                 <CartesianGrid strokeDasharray="3 3" stroke="#4A515E" />
                                 <XAxis dataKey="index" stroke={textColor} tick={{ fontSize: 10 }} />
                                 <YAxis stroke={textColor} />
@@ -523,18 +552,12 @@ export default function AdvancedForensicQuery() {
                                     fill="url(#colorTrend)"
                                     strokeWidth={2}
                                     name={graphData[0]?.name || "Numeric Value"}
+                                    isAnimationActive={false}
                                 />
-                                <defs>
-                                    <linearGradient id="colorTrend" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="5%" stopColor={accentColorPrimary} stopOpacity={0.8}/>
-                                        <stop offset="95%" stopColor={accentColorPrimary} stopOpacity={0}/>
-                                    </linearGradient>
-                                </defs>
                             </AreaChart>
                         </ResponsiveContainer>
                     </QuerySection>
 
-                    {/* Categorical/Magnitude Comparison (Bar Chart) */}
                     <QuerySection title="Categorical Magnitude Comparison">
                         <p style={{ color: textColor, marginBottom: '15px', fontWeight: '400', fontSize: '14px' }}>
                             Comparison of aggregated values across discrete categories (e.g., counts per user/file type).
@@ -559,6 +582,7 @@ export default function AdvancedForensicQuery() {
                                     fill={accentColorSecondary}
                                     name={graphData[0]?.name || "Value"}
                                     radius={[4, 4, 0, 0]}
+                                    isAnimationActive={false}
                                 />
                             </BarChart>
                         </ResponsiveContainer>
@@ -566,7 +590,6 @@ export default function AdvancedForensicQuery() {
                 </div>
             )}
 
-            {/* ================= RESULT TABLE (Full Width) ================= */}
             {rows.length > 0 && (
                 <div className="full-width-section" style={{ marginTop: '30px' }}>
                     <QuerySection title={`Results Table (${rows.length} records)`}>
@@ -574,6 +597,7 @@ export default function AdvancedForensicQuery() {
                             <table>
                                 <thead>
                                     <tr>
+                                        <th>SELECT</th>
                                         {columns.map((c) => (
                                             <th key={c}>{c.toUpperCase().replace(/_/g, ' ')}</th>
                                         ))}
@@ -582,6 +606,13 @@ export default function AdvancedForensicQuery() {
                                 <tbody>
                                     {rows.map((row, i) => (
                                         <tr key={i}>
+                                            <td>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedRows.includes(i)}
+                                                    onChange={() => handleRowSelect(i)}
+                                                />
+                                            </td>
                                             {columns.map((c) => (
                                                 <td key={c}>{row[c]}</td>
                                             ))}
@@ -590,6 +621,27 @@ export default function AdvancedForensicQuery() {
                                 </tbody>
                             </table>
                         </div>
+                    </QuerySection>
+                </div>
+            )}
+
+            {rows.length > 0 && (
+                <div className="full-width-section" style={{ marginTop: '30px' }}>
+                    <QuerySection title="Add Notes & Save to Evidence">
+                        <label className="label">Write Notes (Remarks / Observations)</label>
+                        <textarea
+                            rows={6}
+                            placeholder="Write your forensic analysis notes here..."
+                            value={notes}
+                            onChange={(e) => setNotes(e.target.value)}
+                        />
+                        <button
+                            className="btn btn-secondary"
+                            onClick={saveAnalysis}
+                            style={{ marginTop: "15px" }}
+                        >
+                            Add to Evidence
+                        </button>
                     </QuerySection>
                 </div>
             )}

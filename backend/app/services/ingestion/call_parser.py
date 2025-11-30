@@ -7,6 +7,7 @@ from app.services.ingestion.metadata_extractor import normalize_timestamp
 from app.services.evidence.evidence_engine import save_evidence
 
 
+
 def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
 
     print(f"[DEBUG] ===== {filename} =====")
@@ -59,9 +60,10 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
         db.flush()
         imported_count += 1
 
-        # ✅ Evidence
+        # ✅ Save call as forensic evidence (legacy ingestion)
         if case_id:
             threat_text = f"{call.call_type} | {call.caller} -> {call.callee}"
+
             evidence = save_evidence(
                 db=db,
                 ufdr_id=ufdr_id,
@@ -69,6 +71,7 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
                 message_id=None,
                 text=threat_text
             )
+
             if evidence:
                 evaluate_and_escalate(db, evidence)
 

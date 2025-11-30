@@ -1,88 +1,62 @@
+# app/services/query_engine.py
 """
-AI SQL Query Engine service
-Provides:
-- schema introspection
-- safe prompt builder for Gemini
-- SQL generation via Gemini
-- safe filter insertion (case_id / ufdr_id)
-- SQL safety checks (block destructive SQL)
-- execution returning JSON-friendly results
-- helper to list UFDR files for a given case_id
+Production-grade AI -> SQL query engine (thread-safe).
+Responsibilities:
+- Schema introspection
+- Build safe prompts for Gemini
+- Call Gemini safely (threaded, retry/backoff)
+- Insert case_id/ufdr_id filters only where applicable
+- Block destructive SQL
+- Execute SQL in worker thread with timeout
+- Serialize results (with row limit)
 """
 
-from app.core.config import settings
-from sqlalchemy import create_engine, text
-from sqlalchemy.exc import SQLAlchemyError
-import pandas as pd
-import google.generativeai as genai
+from typing import Optional, Dict, Any, List, Tuple
 import logging
 import re
-from typing import Optional, Dict, Any, List, Tuple
+import time
+import json
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from functools import partial
 
-# ==========================================
-#  Load hardcoded config (NO .env needed)
-# ==========================================
+import pandas as pd
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.engine import Engine, Result
+
+# LLM client - keep using google.generativeai as before
+import google.generativeai as genai
+
+# Config from your project
+from app.core.config import settings
+
+# ------------------------
+# Configuration
+# ------------------------
 DATABASE_URL = settings.DATABASE_URL
 GOOGLE_API_KEY = settings.GOOGLE_API_KEY
-
-# ==========================================
-#  Initialize Gemini
-# ==========================================
-genai.configure(api_key=GOOGLE_API_KEY)
-
-# Choose model confirmed available
 GEMINI_MODEL = "models/gemini-2.5-flash"
 
-# ==========================================
-#  Database Engine
-# ==========================================
-engine = create_engine(DATABASE_URL, future=True)
+# Timeouts (seconds)
+LLM_TIMEOUT = 10         # how long we'll wait for Gemini generation
+PIPELINE_TIMEOUT = 20    # total allowed time for full pipeline per request
+SQL_EXEC_TIMEOUT = 8     # how long to wait for SQL execution
+MAX_ROWS_RETURN = 2000   # hard-cap on rows serialized (prevent OOM)
+
+# Thread pool for blocking work (LLM + SQL)
+executor = ThreadPoolExecutor(max_workers=6)
+
+# Configure Gemini
+genai.configure(api_key=GOOGLE_API_KEY)
 
 logger = logging.getLogger("query_engine")
 logger.setLevel(logging.INFO)
 
 
-# =====================================================
-# 0. HELPER: GET UFDR FILES FOR A CASE
-# =====================================================
-def get_ufdr_files_for_case(case_id: str) -> List[Dict[str, Any]]:
-    """
-    Returns list of UFDR files for the given case_id.
-
-    Example output:
-    [
-      {"id": 109, "case_id": 61, "filename": "phone.ufdr"},
-      {"id": 222, "case_id": 61, "filename": "sdcard.ufdr"}
-    ]
-    """
-    sql = """
-    SELECT id, case_id, filename
-    FROM ufdr_files
-    WHERE case_id = :case_id
-    ORDER BY id;
-    """
-
-    with engine.connect() as conn:
-        result = conn.execute(text(sql), {"case_id": case_id})
-        rows = result.fetchall()
-
-    ufdr_list: List[Dict[str, Any]] = []
-    for r in rows:
-        ufdr_list.append(
-            {
-                "id": r[0],
-                "case_id": r[1],
-                "filename": r[2],
-            }
-        )
-    return ufdr_list
-
-
-# =====================================================
-# 1. SCHEMA INTROSPECTION
-# =====================================================
-def load_schema() -> Tuple[str, pd.DataFrame]:
-    """Pull table/column list from information_schema and prepare a schema prompt."""
+# ------------------------
+# Helper: schema introspection
+# ------------------------
+def load_schema(engine: Engine) -> Tuple[str, pd.DataFrame]:
     sql = """
     SELECT table_name, column_name, data_type
     FROM information_schema.columns
@@ -91,26 +65,22 @@ def load_schema() -> Tuple[str, pd.DataFrame]:
     """
     df = pd.read_sql(sql, engine)
 
-    schema_text = ""
+    schema_text_lines: List[str] = []
     for table in df["table_name"].unique():
         cols = df[df["table_name"] == table]["column_name"].tolist()
-        schema_text += f"- {table}({', '.join(cols)})\n"
+        schema_text_lines.append(f"- {table}({', '.join(cols)})")
 
+    schema_text = "\n".join(schema_text_lines)
     return schema_text, df
 
 
 def get_tables_with_column(schema_df: pd.DataFrame, column_name: str) -> List[str]:
-    """Return list of table names that contain the given column."""
-    return (
-        schema_df[schema_df["column_name"] == column_name]["table_name"]
-        .unique()
-        .tolist()
-    )
+    return schema_df[schema_df["column_name"] == column_name]["table_name"].unique().tolist()
 
 
-# =====================================================
-# 2. GEMINI SQL GENERATION
-# =====================================================
+# ------------------------
+# Prompt builder & LLM call
+# ------------------------
 def build_prompt(
     schema_text: str,
     tables_case: List[str],
@@ -118,8 +88,6 @@ def build_prompt(
     case_id: str,
     ufdr_id: Optional[str],
 ) -> str:
-    """Build instruction prompt for Gemini to always respect schema & filter rules."""
-
     tables_case_str = ", ".join(tables_case) if tables_case else "None"
     tables_ufdr_str = ", ".join(tables_ufdr) if tables_ufdr else "None"
 
@@ -142,67 +110,79 @@ Rules:
 - Only add filters to tables that actually have those columns.
 - Do NOT generate DROP/DELETE/TRUNCATE/ALTER/UPDATE/INSERT/CREATE.
 - Do NOT hallucinate table/column names.
-- Output only pure SQL.
+- Output only pure SQL terminated with a single semicolon (;).
 """
     return prompt
 
 
-def ask_gemini(question: str, prompt: str) -> str:
-    """Call Gemini → return SQL string (cleaned)."""
-
+def ask_gemini_raw(question: str, prompt: str) -> str:
+    """
+    Synchronous Gemini call. Keep this minimal and clean.
+    We will run this in a ThreadPoolExecutor to avoid blocking.
+    """
     model = genai.GenerativeModel(GEMINI_MODEL)
-    resp = model.generate_content([prompt, question])
-    sql = resp.text or ""
 
-    # Clean formatting artifacts from LLM output
-    sql = (
-        sql.replace("```sql", "")
-        .replace("```", "")
-        .replace("`", "")
-        .strip()
-    )
+    # Use a simple generate_content call. If you need streaming, adjust accordingly.
+    resp = model.generate_content([prompt, question])
+    sql = getattr(resp, "text", "") or ""
+    # Clean code blocks/artifacts
+    sql = sql.replace("```sql", "").replace("```", "").replace("`", "").strip()
     return sql
 
 
-# =====================================================
-# 3. SQL SAFETY
-# =====================================================
+def ask_gemini(question: str, prompt: str, timeout: int = LLM_TIMEOUT) -> str:
+    """
+    Run Gemini in executor with a timeout and minimal retry/backoff.
+    """
+    # simple retry policy
+    attempts = 2
+    delay = 0.8
+    for attempt in range(attempts):
+        future = executor.submit(ask_gemini_raw, question, prompt)
+        try:
+            sql = future.result(timeout=timeout)
+            return sql
+        except FutureTimeoutError:
+            future.cancel()
+            logger.warning("Gemini timed out on attempt %d", attempt + 1)
+        except Exception as e:
+            logger.exception("Gemini call failed: %s (attempt %d)", e, attempt + 1)
+
+        time.sleep(delay * (attempt + 1))
+
+    raise RuntimeError("Gemini generation failed after retries")
+
+
+# ------------------------
+# SQL safety
+# ------------------------
 def is_sql_safe(sql: str) -> bool:
-    """Block destructive SQL."""
     forbidden = [
-        " delete ",
-        " drop ",
-        " truncate ",
-        " alter ",
-        " update ",
-        " insert ",
-        " create ",
+        r"\bdelete\b",
+        r"\bdrop\b",
+        r"\btruncate\b",
+        r"\balter\b",
+        r"\bupdate\b",
+        r"\binsert\b",
+        r"\bcreate\b",
     ]
     check = sql.lower()
-    return not any(bad in check for bad in forbidden)
+    return not any(re.search(pat, check) for pat in forbidden)
 
 
-# =====================================================
-# 4. FILTER INSERTION (case_id + ufdr_id)
-# =====================================================
+# ------------------------
+# Filter insertion helpers
+# ------------------------
+_order_pattern = re.compile(r"(?i)\b(order\s+by|group\s+by|limit)\b")
+
 def insert_condition(sql: str, condition: str) -> str:
-    """
-    Insert WHERE or AND depending on SQL presence.
-    Place before ORDER/GROUP/LIMIT if they exist.
-    """
     sql = sql.strip()
-    order_pattern = re.compile(r"(?i)\b(order\s+by|group\s+by|limit)\b")
-
-    # If WHERE exists
     if re.search(r"(?i)\bwhere\b", sql):
-        return order_pattern.sub(lambda m: f" AND {condition} {m.group(1)}", sql, 1)
+        # insert 'AND condition' before ORDER/GROUP/LIMIT if present
+        return _order_pattern.sub(lambda m: f" AND {condition} {m.group(1)}", sql, count=1)
     else:
-        # No WHERE → insert WHERE before ORDER/GROUP/LIMIT or at end
-        return order_pattern.sub(
-            lambda m: f" WHERE {condition} {m.group(1)}",
-            sql,
-            1,
-        )
+        # insert WHERE before ORDER/GROUP/LIMIT or at end
+        return _order_pattern.sub(lambda m: f" WHERE {condition} {m.group(1)}", sql, count=1)
 
 
 def apply_filters(
@@ -212,43 +192,61 @@ def apply_filters(
     tables_case: List[str],
     tables_ufdr: List[str],
 ) -> str:
-    """Apply filters only to tables that contain those columns."""
     sql = sql.strip().rstrip(";")
     sql_lower = sql.lower()
 
     # Apply case_id filters
     for table in tables_case:
         if f"from {table}" in sql_lower or f"join {table}" in sql_lower:
-            condition = f"{table}.case_id = '{case_id}'"
+            condition = f"{table}.case_id = {int(case_id)}"
             sql = insert_condition(sql, condition)
             sql_lower = sql.lower()
 
-    # Apply ufdr_id filters
-    if ufdr_id:
-        for table in tables_ufdr:
-            if f"from {table}" in sql_lower or f"join {table}" in sql_lower:
-                condition = f"{table}.ufdr_id = '{ufdr_id}'"
-                sql = insert_condition(sql, condition)
-                sql_lower = sql.lower()
+    # Apply ufdr_id ONLY if it exists AND is numeric
+    if ufdr_id not in [None, "", "None", "null"]:
+        try:
+            ufdr_numeric = int(ufdr_id)
+        except:
+            ufdr_numeric = None
+
+        if ufdr_numeric is not None:
+            for table in tables_ufdr:
+                if f"from {table}" in sql_lower or f"join {table}" in sql_lower:
+                    condition = f"{table}.ufdr_id = {ufdr_numeric}"
+                    sql = insert_condition(sql, condition)
+                    sql_lower = sql.lower()
 
     return sql + ";"
 
 
-# =====================================================
-# 5. SQL EXECUTION
-# =====================================================
-def run_sql_and_serialize(sql: str) -> Dict[str, Any]:
-    """Execute SQL and convert results into JSON-serializable format."""
+# ------------------------
+# SQL execution (threaded)
+# ------------------------
+engine = create_engine(DATABASE_URL, future=True)
+
+def _execute_sql_blocking(sql: str, row_limit: int = MAX_ROWS_RETURN) -> Dict[str, Any]:
+    """
+    Blocking SQL execution function run in a worker thread.
+    Enforces a row cap to prevent huge memory usage.
+    """
     try:
         with engine.connect() as conn:
-            result = conn.execute(text(sql))
-            rows = result.fetchall()
+            if not isinstance(sql, str):
+                raise TypeError("SQL must be a raw string, not a TextClause")
+            result: Result = conn.execute(text(sql))
             cols = list(result.keys())
+            rows = result.fetchmany(row_limit + 1)  # fetch one extra to detect truncation
+
+            truncated = False
+            if len(rows) > row_limit:
+                truncated = True
+                rows = rows[:row_limit]
 
             output = []
             for row in rows:
                 row_dict = {}
                 for col, val in zip(cols, row):
+                    # serialize known types safely
                     if isinstance(val, (bytes, bytearray)):
                         row_dict[col] = val.decode(errors="ignore")
                     elif pd.isna(val):
@@ -259,56 +257,92 @@ def run_sql_and_serialize(sql: str) -> Dict[str, Any]:
                         row_dict[col] = str(val)
                 output.append(row_dict)
 
-            return {"columns": cols, "rows": output}
+            return {"columns": cols, "rows": output, "truncated": truncated}
 
     except SQLAlchemyError:
-        logger.exception("SQL execution error")
+        logger.exception("SQL execution error for SQL: %s", sql)
         raise
 
 
-# =====================================================
-# 6. MAIN PIPELINE
-# =====================================================
-def generate_and_run(
-    question: str, case_id: str, ufdr_id: Optional[str] = None
-) -> Dict[str, Any]:
-    """
-    Main end-to-end pipeline:
-    - load schema
-    - build prompt
-    - ask Gemini
-    - apply filters
-    - safety check
-    - execute
+def run_sql_and_serialize(sql: str, timeout: int = SQL_EXEC_TIMEOUT) -> Dict[str, Any]:
+    future = executor.submit(_execute_sql_blocking, sql, MAX_ROWS_RETURN)
+    try:
+        return future.result(timeout=timeout)
+    except FutureTimeoutError:
+        future.cancel()
+        logger.warning("SQL execution timed out")
+        raise RuntimeError("SQL execution timed out")
+    except Exception as e:
+        logger.exception("SQL execution error: %s", e)
+        raise
 
-    NOTE:
-    - If you just want UFDR list for a case (like in your Streamlit code),
-      call get_ufdr_files_for_case(case_id) directly instead of this.
+
+# ------------------------
+# Main pipeline
+# ------------------------
+def generate_and_run(question: str, case_id: str, ufdr_id: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Full synchronous pipeline. Intentionally blocking — caller should run this
+    in a worker thread (we will do that from the FastAPI route).
     """
 
-    schema_text, schema_df = load_schema()
+    # 1. Schema
+    schema_text, schema_df = load_schema(engine)
     tables_case = get_tables_with_column(schema_df, "case_id")
     tables_ufdr = get_tables_with_column(schema_df, "ufdr_id")
 
-    prompt = build_prompt(
-        schema_text, tables_case, tables_ufdr, case_id, ufdr_id
-    )
+    # 2. Prompt + LLM
+    prompt = build_prompt(schema_text, tables_case, tables_ufdr, case_id, ufdr_id)
+    sql_raw = ask_gemini(question, prompt, timeout=LLM_TIMEOUT)
 
-    sql_raw = ask_gemini(question, prompt)
-    sql_final = apply_filters(
-        sql_raw, case_id, ufdr_id, tables_case, tables_ufdr
-    )
+    # 3. Filter insertion & safety
+    sql_final = apply_filters(sql_raw, case_id, ufdr_id, tables_case, tables_ufdr)
 
     if not is_sql_safe(sql_final):
-        logger.warning(f"Unsafe SQL blocked: {sql_final}")
-        raise ValueError(
-            "Unsafe SQL detected. Destructive queries are forbidden."
-        )
+        logger.warning("Blocked unsafe SQL: %s", sql_final)
+        raise ValueError("Unsafe SQL detected (destructive statements blocked)")
 
-    result = run_sql_and_serialize(sql_final)
+    # 4. Execute & serialize (threaded with timeout)
+    result = run_sql_and_serialize(sql_final, timeout=SQL_EXEC_TIMEOUT)
 
     return {
         "sql_raw": sql_raw,
         "sql_final": sql_final,
-        "result": result,
+        "result": {
+            "columns": result["columns"],
+            "rows": result["rows"],
+            "truncated": result.get("truncated", False),
+        },
     }
+
+
+# ------------------------
+# Utility: get ufdr files for a case (fast)
+# ------------------------
+def get_ufdr_files_for_case(case_id: str) -> List[Dict[str, Any]]:
+    sql = """
+    SELECT id, case_id, filename
+    FROM ufdr_files
+    WHERE case_id = :case_id
+    ORDER BY id;
+    """
+    with engine.connect() as conn:
+        r = conn.execute(text(sql), {"case_id": case_id})
+        rows = r.fetchall()
+
+    out = []
+    for row in rows:
+        out.append({"id": row[0], "case_id": row[1], "filename": row[2]})
+    return out
+
+
+# ------------------------
+# Recommended DB index helper (run in pgAdmin)
+# ------------------------
+def recommended_indexes_sql() -> List[str]:
+    return [
+        "CREATE INDEX IF NOT EXISTS idx_call_logs_case ON call_logs(case_id);",
+        "CREATE INDEX IF NOT EXISTS idx_call_logs_ufdr ON call_logs(ufdr_id);",
+        "CREATE INDEX IF NOT EXISTS idx_messages_case ON messages(case_id);",
+        "CREATE INDEX IF NOT EXISTS idx_messages_ufdr ON messages(ufdr_id);",
+    ]

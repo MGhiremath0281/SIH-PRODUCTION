@@ -8,8 +8,12 @@ from sqlalchemy import (
     ForeignKey,
 )
 from sqlalchemy.orm import relationship
-
+from sqlalchemy.dialects.postgresql import JSONB
 from app.db.base import Base
+from sqlalchemy.sql import func
+
+
+# ... existing Base declaration etc.
 
 
 # ==============================
@@ -292,3 +296,23 @@ class Notification(Base):
     is_read = Column(Integer, default=0)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+
+class AnalysisReport(Base):
+    __tablename__ = "analysis_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    case_id = Column(Integer, nullable=False)
+    ufdr_id = Column(Integer, nullable=True)
+
+    query_text = Column(Text, nullable=False)
+    sql_raw = Column(Text, nullable=True)
+    sql_final = Column(Text, nullable=True)
+
+    # JSONB FIELDS (CRITICAL)
+    result_rows = Column(JSONB, nullable=False, server_default="[]")
+    selected_rows = Column(JSONB, nullable=False, server_default="[]")
+
+    notes = Column(Text, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

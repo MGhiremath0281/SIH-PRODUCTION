@@ -1,28 +1,40 @@
 """
-FastAPI router exposing endpoints for:
+FastAPI router for:
 - listing cases
 - listing UFDR files for a case
 - returning schema
-- fetching case details (added as requested)
-- running AI query (case + ufdr locked)
+- fetching case details
+- running AI query (threaded)
 """
 
 from typing import Optional, Any, Dict
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from concurrent.futures import TimeoutError as FutureTimeoutError
 
-from app.services.ai_text import query_engine
+# AI Query Engine services (YOUR ENGINE)
+from app.services.ai_text.query_engine import (
+    generate_and_run,
+    get_ufdr_files_for_case,
+    load_schema,
+    run_sql_and_serialize,
+    executor,
+    PIPELINE_TIMEOUT,
+)
 
-# ❗ NO PREFIX HERE
+import logging
+
+
 router = APIRouter(tags=["AI Query"])
+logger = logging.getLogger("query_routes")
 
 
-# -------------------------
-# Pydantic schemas
-# -------------------------
+# ============================================================
+# Pydantic Request/Response Models
+# ============================================================
 class AIQueryRequest(BaseModel):
-    case_id: str
-    ufdr_id: Optional[str] = None
+    case_id: int
+    ufdr_id: Optional[int] = None
     question: str
 
 
@@ -32,113 +44,145 @@ class AIQueryResponse(BaseModel):
     result: Dict[str, Any]
 
 
-# -------------------------
-# NEW: CASE DETAILS ENDPOINT
-# -------------------------
+# ============================================================
+# CASE DETAILS
+# ============================================================
 @router.get("/cases/{case_id}/details")
-def case_details(case_id: str):
+def case_details(case_id: int):
     """
-    Returns full case details for UI display.
-    (No changes in any other router)
+    NO SQLAlchemy text(), ONLY raw SQL strings.
     """
     try:
-        sql = f"SELECT * FROM cases WHERE id = '{case_id}' LIMIT 1;"
-        data = query_engine.run_sql_and_serialize(sql)
+        sql = f"SELECT * FROM cases WHERE id = {case_id} LIMIT 1;"
+        data = run_sql_and_serialize(sql)
 
-        if len(data["rows"]) == 0:
+        if not data["rows"]:
             raise HTTPException(status_code=404, detail="Case not found")
 
         return data["rows"][0]
 
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching case details: {e}")
+        logger.exception("Case details error: %s", e)
+        raise HTTPException(status_code=500, detail="Failed to fetch case details")
 
 
-# -------------------------
-# List all cases
-# -------------------------
+# ============================================================
+# LIST ALL CASES
+# ============================================================
 @router.get("/cases")
 def list_cases():
     try:
-        data = query_engine.run_sql_and_serialize(
-            "SELECT id, case_name FROM cases ORDER BY id;"
-        )
+        sql = "SELECT id, case_name FROM cases ORDER BY id;"
+        data = run_sql_and_serialize(sql)
         return {"cases": data["rows"]}
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching cases: {e}")
+        logger.exception("List cases error: %s", e)
+        raise HTTPException(status_code=500, detail="Failed to load cases")
 
 
-# -------------------------
-# UFDR files for a case
-# -------------------------
+# ============================================================
+# LIST UFDR FILES
+# ============================================================
 @router.get("/cases/{case_id}/ufdr-files")
-def ufdr_files(case_id: str):
+def ufdr_files(case_id: int):
     try:
-        sql = f"""
-            SELECT id, case_id, filename
-            FROM ufdr_files
-            WHERE case_id = '{case_id}'
-            ORDER BY id;
-        """
-        data = query_engine.run_sql_and_serialize(sql)
-        return {"ufdr_files": data["rows"]}
+        files = get_ufdr_files_for_case(case_id)
+        return {"ufdr_files": files}
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching UFDR files: {e}")
+        logger.exception("UFDR fetch error: %s", e)
+        raise HTTPException(status_code=500, detail="Failed to load UFDR files")
 
 
-# -------------------------
-# Schema
-# -------------------------
+# ============================================================
+# GET SCHEMA
+# ============================================================
 @router.get("/schema")
 def get_schema():
     try:
-        schema_text, schema_df = query_engine.load_schema()
+        schema_text, schema_df = load_schema()
         return {
             "schema_text": schema_text,
-            "columns": schema_df.to_dict(orient="records")
+            "columns": schema_df.to_dict(orient="records"),
         }
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error loading schema: {e}")
+        logger.exception("Schema error: %s", e)
+        raise HTTPException(status_code=500, detail="Failed to load schema")
 
 
-# -------------------------
-# AI Query
-# -------------------------
+# ============================================================
+# AI QUERY ENGINE
+# ============================================================
 @router.post("/ai-query", response_model=AIQueryResponse)
 def ai_query(req: AIQueryRequest):
+    """
+    Entire pipeline using ONLY raw SQL strings.
+    """
     try:
+        case_id = int(req.case_id)
+        ufdr_id = int(req.ufdr_id) if req.ufdr_id else None
+
+        # --------------------------------------
         # Validate case exists
-        c = query_engine.run_sql_and_serialize(
-            f"SELECT id FROM cases WHERE id = '{req.case_id}' LIMIT 1;"
-        )
-        if len(c["rows"]) == 0:
+        # --------------------------------------
+        sql_case = f"SELECT id FROM cases WHERE id = {case_id} LIMIT 1;"
+        case_chk = run_sql_and_serialize(sql_case)
+
+        if not case_chk["rows"]:
             raise HTTPException(status_code=404, detail="Case ID not found")
 
-        # Validate ufdr_id belongs to case
-        if req.ufdr_id:
-            u = query_engine.run_sql_and_serialize(
-                f"""
+        # --------------------------------------
+        # Validate UFDR belongs to case
+        # --------------------------------------
+        if ufdr_id:
+            sql_ufdr = f"""
                 SELECT id FROM ufdr_files
-                WHERE id = '{req.ufdr_id}'
-                AND case_id = '{req.case_id}'
+                WHERE id = {ufdr_id}
+                AND case_id = {case_id}
                 LIMIT 1;
-                """
-            )
-            if len(u["rows"]) == 0:
-                raise HTTPException(status_code=404, detail="UFDR ID does not belong to this case")
+            """
+            ufdr_chk = run_sql_and_serialize(sql_ufdr)
 
-        # Run AI engine
-        result = query_engine.generate_and_run(
-            question=req.question,
-            case_id=req.case_id,
-            ufdr_id=req.ufdr_id
+            if not ufdr_chk["rows"]:
+                raise HTTPException(
+                    status_code=404,
+                    detail="UFDR ID does not belong to this case",
+                )
+
+        # --------------------------------------
+        # Dispatch AI pipeline to thread executor
+        # --------------------------------------
+        future = executor.submit(
+            generate_and_run,
+            req.question,
+            str(case_id),
+            str(ufdr_id) if ufdr_id else None
         )
-        return result
+
+        try:
+            result = future.result(timeout=PIPELINE_TIMEOUT)
+            return result
+
+        except FutureTimeoutError:
+            future.cancel()
+            logger.warning("AI Query Timeout for case=%s", case_id)
+            raise HTTPException(status_code=504, detail="AI query timed out")
+
+        except ValueError as ve:
+            # For unsafe SQL cases
+            raise HTTPException(status_code=400, detail=str(ve))
+
+        except Exception as e:
+            logger.exception("AI Query pipeline failure: %s", e)
+            raise HTTPException(status_code=500, detail="AI query failed")
 
     except HTTPException:
         raise
-    except ValueError as ve:
-        raise HTTPException(status_code=403, detail=str(ve))
+
     except Exception as e:
-        query_engine.logger.exception("ai-query failed")
+        logger.exception("Unexpected AI query failure: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
