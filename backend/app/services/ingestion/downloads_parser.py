@@ -6,14 +6,19 @@ from app.services.ingestion.metadata_extractor import normalize_timestamp
 
 # This function handles the ingestion of Download History data
 def parse_downloads_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
-    # 1. Decrypt the file bytes
     decrypted = decrypt_bytes(file_bytes)
-    
-    # 2. Load the JSON payload
-    payload = json.loads(decrypted.decode("utf-8"))
 
-    # Determine if 'payload' is an object containing a 'data' array, or is the array itself
-    rows = payload.get("data", []) if isinstance(payload, dict) else payload
+    try:
+        payload = json.loads(decrypted.decode("utf-8"))
+    except Exception as e:
+        print(f"[DOWNLOADS] JSON decode failed: {e}")
+        return
+
+    rows = payload["data"] if isinstance(payload, dict) and "data" in payload else payload
+
+    if not isinstance(rows, list):
+        print("[DOWNLOADS] ERROR: rows is not a list")
+        return
 
     inserted = 0
     skipped = 0
@@ -23,23 +28,19 @@ def parse_downloads_json(db: Session, file_bytes: bytes, filename: str, user_id:
             skipped += 1
             continue
 
-        # Safely get key data, checking for common variations (e.g., 'file_name' or 'filename')
-        fname = row.get("file_name") or row.get("filename")
+        fname = row.get("filename") or row.get("file_name")
         url = row.get("url")
-        ts = row.get("download_time") or row.get("timestamp")
-        ftype = row.get("file_type")
+        ts = row.get("timestamp") or row.get("download_time")
+        ftype = row.get("file_type") or row.get("FileType")
 
-        # Basic validation
         if not fname or not url:
             skipped += 1
             continue
 
-        # Create the database model instance
         entry = models.DownloadHistory(
             ufdr_id=ufdr_id,
             file_name=fname,
             url=url,
-            # Normalize timestamp before saving
             download_time=normalize_timestamp(ts) if ts else None,
             file_type=ftype
         )

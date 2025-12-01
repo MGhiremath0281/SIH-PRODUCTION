@@ -4,8 +4,6 @@ from sqlalchemy.orm import Session
 from app.db import models
 from app.services.crypto.aes_decryptor import decrypt_bytes
 from app.services.ingestion.metadata_extractor import normalize_timestamp
-from app.services.evidence.evidence_engine import save_evidence
-
 
 
 def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
@@ -14,28 +12,62 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
     print(f"[DEBUG] Raw bytes: {len(file_bytes)}")
 
     decrypted = decrypt_bytes(file_bytes)
-
     print(f"[DEBUG] Decrypted size: {len(decrypted)}")
     print(f"[DEBUG] First 300 chars:\n{decrypted[:300].decode(errors='ignore')}")
 
-    raw = json.loads(decrypted.decode("utf-8"))
+    # Load decrypted JSON safely
+    try:
+        payload = json.loads(decrypted.decode("utf-8"))
+    except Exception as e:
+        print(f"[CALLS] JSON decode failed: {e}")
+        return
 
-    ufdr = db.query(models.UFDRFile).filter(models.UFDRFile.id == ufdr_id).first()
-    case_id = ufdr.case_id if ufdr else None
+    # Accept either {"data":[...]} OR plain [...]
+    rows = payload["data"] if isinstance(payload, dict) and "data" in payload else payload
+
+    if not isinstance(rows, list):
+        print("[CALLS] ERROR: rows is not a list")
+        return
 
     imported_count = 0
 
-    for row in raw:
-        data = row.get("data", {})
+    for row in rows:
 
-        caller = data.get("CallerNumber") or data.get("Caller")
-        callee = data.get("ReceiverNumber") or data.get("Callee")
+        # UFDR XML export uses wrapper: {"source": ..., "data": {...}}
+        if isinstance(row, dict) and "data" in row and isinstance(row["data"], dict):
+            data = row["data"]
+        else:
+            data = row
 
-        call_type = data.get("CallType") or data.get("Type")
+        if not isinstance(data, dict):
+            continue
+
+        # ===========================
+        # Field Extraction (Flexible)
+        # ===========================
+        caller = (
+            data.get("CallerNumber")
+            or data.get("Caller")
+            or "Unknown"
+        )
+
+        callee = (
+            data.get("ReceiverNumber")
+            or data.get("Callee")
+            or "Unknown"
+        )
+
+        call_type = (
+            data.get("CallType")
+            or data.get("Type")
+            or data.get("type")
+            or "Unknown"
+        )
 
         timestamp = (
             data.get("CallTimestamp")
             or data.get("Timestamp")
+            or None
         )
 
         duration = (
@@ -44,38 +76,27 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
             or 0
         )
 
-        if not caller or not callee:
-            continue
-
+        # ===========================
+        # Create CallLog entry
+        # ===========================
         call = models.CallLog(
             ufdr_id=ufdr_id,
-            caller=caller,
-            callee=callee,
-            timestamp=normalize_timestamp(timestamp),
+            caller=str(caller),
+            callee=str(callee),
+            timestamp=normalize_timestamp(timestamp) if timestamp else None,
             duration_seconds=int(duration),
-            call_type=call_type
+            call_type=str(call_type)
         )
 
         db.add(call)
-        db.flush()
         imported_count += 1
 
-        # ✅ Save call as forensic evidence (legacy ingestion)
-        if case_id:
-            threat_text = f"{call.call_type} | {call.caller} -> {call.callee}"
-
-            evidence = save_evidence(
-                db=db,
-                ufdr_id=ufdr_id,
-                case_id=case_id,
-                message_id=None,
-                text=threat_text
-            )
-
-            if evidence:
-                evaluate_and_escalate(db, evidence)
-
+    # ===========================
+    # Save Results
+    # ===========================
     if imported_count == 0:
-        raise ValueError("No valid calls parsed")
+        print("[CALLS] ERROR: No valid calls parsed")
+        return
 
     db.commit()
+    print(f"[CALLS] inserted: {imported_count}")

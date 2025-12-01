@@ -145,11 +145,17 @@ class BrowserHistory(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
+
     url = Column(Text)
+    domain = Column(String(255))
     title = Column(Text)
+    browser = Column(String(100))
+    case_tag = Column(String(100))
+
     visit_time = Column(DateTime)
 
     ufdr_file = relationship("UFDRFile")
+
 
 
 # ==============================
@@ -176,11 +182,17 @@ class LocationHistory(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
+
     latitude = Column(String(50))
     longitude = Column(String(50))
     timestamp = Column(DateTime)
 
+    source = Column(String(100))     # GPS / WiFi / CellTower
+    case_tag = Column(String(100))
+
     ufdr_file = relationship("UFDRFile")
+
+
 
 # ==============================
 # INTEL

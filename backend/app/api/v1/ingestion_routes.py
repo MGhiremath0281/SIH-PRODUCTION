@@ -46,9 +46,9 @@ async def upload_ufdr_files(
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded")
 
-    # =========================
+    # =============================================
     # CASE HANDLING
-    # =========================
+    # =============================================
     if case_id:
         case = db.query(models.Case).filter(models.Case.id == case_id).first()
         if not case:
@@ -71,9 +71,9 @@ async def upload_ufdr_files(
         db.commit()
         db.refresh(case)
 
-    # =========================
+    # =============================================
     # CREATE UFDR SESSION
-    # =========================
+    # =============================================
     try:
         ufdr = models.UFDRFile(
             filename=f"UFDR_CASE_{case.case_code}",
@@ -94,9 +94,9 @@ async def upload_ufdr_files(
     processed = []
     failed = []
 
-    # =========================
+    # =============================================
     # PROCESS EACH FILE
-    # =========================
+    # =============================================
     for file in files:
         content = b""
         try:
@@ -105,13 +105,13 @@ async def upload_ufdr_files(
 
             name = (file.filename or "").lower()
 
-            # -----------------------------------
+            # ---------------------------------------
             # CORE PARSERS
-            # -----------------------------------
+            # ---------------------------------------
             if "call" in name:
                 parse_calls_json(db, content, file.filename, current_user.id, ufdr.id)
 
-            elif "chat" in name:
+            elif "chat" in name and "browser" not in name:
                 parse_chats_json(db, content, file.filename, current_user.id, ufdr.id)
 
             elif "contact" in name:
@@ -120,16 +120,16 @@ async def upload_ufdr_files(
             elif "media" in name:
                 parse_media_json(db, content, file.filename, current_user.id, ufdr.id)
 
-            # -----------------------------------
-            # NEW INTEL PARSERS
-            # -----------------------------------
-            elif name.endswith("browser_history.json"):
+            # ---------------------------------------
+            # NEW INTEL PARSERS (FIXED ROUTING)
+            # ---------------------------------------
+            elif "browser_history" in name:
                 parse_browser_history_json(db, content, file.filename, current_user.id, ufdr.id)
 
-            elif name.endswith("downloads.json"):
+            elif "downloads" in name:
                 parse_downloads_json(db, content, file.filename, current_user.id, ufdr.id)
 
-            elif name.endswith("locations.json"):
+            elif "locations" in name:
                 parse_locations_json(db, content, file.filename, current_user.id, ufdr.id)
 
             else:
@@ -143,9 +143,9 @@ async def upload_ufdr_files(
             db.rollback()
             failed.append(f"{file.filename}: {str(e)}")
 
-    # =========================
-    # FAIL SAFE CLEANUP ONLY IF TOTAL FAILURE
-    # =========================
+    # =============================================
+    # FAIL SAFE: DELETE UFDR IF NOTHING PROCESSED
+    # =============================================
     if len(processed) == 0:
         try:
             db.delete(ufdr)
@@ -158,9 +158,9 @@ async def upload_ufdr_files(
             detail=f"No files processed: {failed}"
         )
 
-    # =========================
+    # =============================================
     # AUDIT LOGGING
-    # =========================
+    # =============================================
     try:
         log_action(
             db=db,

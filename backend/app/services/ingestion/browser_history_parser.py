@@ -20,43 +20,42 @@ def parse_browser_history_json(
         print(f"[BROWSER] JSON decode failed: {e}")
         return
 
-    # ✅ Handle both formats
-    if isinstance(payload, dict):
-        rows = payload.get("data", [])
-    elif isinstance(payload, list):
-        rows = payload
-    else:
-        rows = []
+    # Payload may be dict or list
+    rows = payload.get("data", []) if isinstance(payload, dict) else payload
 
     inserted = 0
     skipped = 0
 
     for row in rows:
-        print(f"[DEBUG ROW] {row}")
+        print(f"[DEBUG BROWSER ROW] {row}")
 
         if not isinstance(row, dict):
             skipped += 1
             continue
 
-        latitude = row.get("Latitude") or row.get("latitude")
-        longitude = row.get("Longitude") or row.get("longitude")
-        source = row.get("Source") or row.get("source")
-        timestamp = row.get("Timestamp") or row.get("timestamp")
+        url = row.get("url") or row.get("URL")
+        domain = row.get("domain") or row.get("Domain")
+        title = row.get("title") or row.get("Title")
+        visit_time = row.get("visit_time") or row.get("VisitTime")
+        browser = row.get("browser") or row.get("Browser")
+        case_tag = row.get("case_tag") or row.get("CaseTag")
 
-        if not latitude or not longitude:
+        if not url:
             skipped += 1
             continue
 
         entry = models.BrowserHistory(
             ufdr_id=ufdr_id,
-            url=f"LOCATION:{latitude},{longitude}",
-            title=f"SOURCE:{source}" if source else None,
-            visit_time=normalize_timestamp(timestamp) if timestamp else None
+            url=url,
+            domain=domain,
+            title=title,
+            browser=browser,
+            case_tag=case_tag,
+            visit_time=normalize_timestamp(visit_time) if visit_time else None
         )
 
         db.add(entry)
         inserted += 1
 
     db.commit()
-    print(f"[BROWSER] inserted: {inserted}, skipped: {skipped}")
-    
+    print(f"[BROWSER_HISTORY] inserted: {inserted}, skipped: {skipped}")
