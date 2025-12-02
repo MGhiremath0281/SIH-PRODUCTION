@@ -6,11 +6,13 @@ from sqlalchemy import (
     DateTime,
     Text,
     ForeignKey,
+    Index
 )
 from sqlalchemy.orm import relationship
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB ,TSVECTOR
 from app.db.base import Base
 from sqlalchemy.sql import func
+from sqlalchemy.dialects import postgresql
 
 
 # ... existing Base declaration etc.
@@ -310,3 +312,59 @@ class AnalysisReport(Base):
     notes = Column(Text, nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+try:
+    from pgvector.sqlalchemy import Vector
+    PGVECTOR_AVAILABLE = True
+except:
+    PGVECTOR_AVAILABLE = False
+
+
+class TextArtifact(Base):
+    __tablename__ = "text_artifacts"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    case_id = Column(Integer, index=True)
+    ufdr_id = Column(Integer, index=True)
+
+    artifact_type = Column(String(50), nullable=False)
+    artifact_id = Column(Integer, nullable=True)
+
+    text = Column(Text, nullable=False)
+
+    phone_numbers = Column(JSONB, default=list)
+    emails = Column(JSONB, default=list)
+    urls = Column(JSONB, default=list)
+    names = Column(JSONB, default=list)
+
+    if PGVECTOR_AVAILABLE:
+        embedding = Column(Vector(1536))
+    else:
+        embedding = Column(JSONB, default=list)
+
+    tsv = Column(TSVECTOR)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # *** FIX ADDED HERE ***
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+    # **********************
+
+    __table_args__ = (
+        Index("ix_text_artifacts_case_ufdr", "case_id", "ufdr_id"),
+        Index("ix_text_artifacts_tsv", "tsv", postgresql_using="gin"),
+    )
+
+class CrossCaseReport(Base):
+    __tablename__ = "crosscase_reports"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    case_ids = Column(JSONB, nullable=False)     # list of case IDs
+    summary = Column(Text, nullable=False)       # human readable summary
+    raw_json = Column(JSONB, nullable=False)     # detailed JSON
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+ 

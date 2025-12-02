@@ -21,6 +21,18 @@ from app.api.v1 import (
     query_routes,
 )
 
+from app.api.v1.crosscase_api import crosscase_bp
+from app.api.v1.crosscase_ingest_api import router as crosscase_ingest_router
+from app.api.v1.crosscase_summary_api import router as crosscase_summary_router
+from app.api.v1.crosscase_graph_api import graph_router
+from app.api.v1.crosscase_contact_overlap_api import contact_overlap_bp
+from app.api.v1.chat_similarity_api import router as chat_similarity_router
+from app.api.v1.timeline_api import router as timeline_router
+from app.api.v1.case_similarity_api import router as case_similarity_router
+from app.api.v1.embedding_api import router as embedding_router
+from app.api.v1.ai_report_api import router as ai_report_router
+from app.api.v1.ai_report_pdf_api import router as ai_report_pdf_router
+
 # Create tables
 models.Base.metadata.create_all(bind=engine)
 
@@ -46,6 +58,12 @@ app.include_router(
     tags=["Auth"]
 )
 
+app.include_router(graph_router)
+
+app.include_router(crosscase_summary_router)
+app.include_router(embedding_router)
+app.include_router(crosscase_ingest_router)
+app.include_router(contact_overlap_bp)
 # ===========================
 # OTHER ROUTES
 # ===========================
@@ -54,6 +72,17 @@ app.include_router(
     prefix=f"{settings.API_V1_PREFIX}/ingestion",
     tags=["Ingestion"]
 )
+app.include_router(crosscase_bp)
+app.include_router(timeline_router)
+app.include_router(ai_report_router)
+app.include_router(ai_report_pdf_router)
+
+app.include_router(
+    chat_similarity_router,
+    prefix=f"{settings.API_V1_PREFIX}/crosscase",
+    tags=["Cross-Case"]
+)
+app.include_router(case_similarity_router)
 
 app.include_router(
     reporting_routes.router,

@@ -26,15 +26,29 @@ def parse_chats_json(db: Session, file_bytes: bytes, filename: str, user_id: int
         db.commit()
         return
 
+    # --- FIX 1: handle single-object JSON ---
+    if isinstance(raw, dict):
+        raw = [raw]
+
     for row in raw:
+
+        # row is { "data": {...}, ... }
         data = row.get("data", {})
+
+        # --- FIX 2: WhatsApp text is in "content" ---
+        text = (
+            data.get("body")
+            or data.get("content")
+            or data.get("text")
+            or None
+        )
 
         db.add(models.ChatMessage(
             ufdr_id=ufdr_id,
             sender=data.get("sender"),
             receiver=data.get("receiver"),
             timestamp=normalize_timestamp(data.get("timestamp")),
-            text=data.get("body"),
+            text=text,
             platform=data.get("app") or "Unknown"
         ))
 

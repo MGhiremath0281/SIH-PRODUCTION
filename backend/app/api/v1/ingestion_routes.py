@@ -117,9 +117,6 @@ async def upload_ufdr_files(
             elif "contact" in name:
                 parse_contacts_json(db, content, file.filename, current_user.id, ufdr.id)
 
-            elif "media" in name:
-                parse_media_json(db, content, file.filename, current_user.id, ufdr.id)
-
             # ---------------------------------------
             # NEW INTEL PARSERS (FIXED ROUTING)
             # ---------------------------------------
