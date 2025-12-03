@@ -1,0 +1,282 @@
+Responses
+Curl
+
+curl -X 'POST' \
+  'http://127.0.0.1:8000/api/v1/crosscase/ingest/' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "case_ids": [67, 68]
+}
+'
+Request URL
+http://127.0.0.1:8000/api/v1/crosscase/ingest/
+Server response
+Code	Details
+200	
+Response body
+Download
+{
+  "status": "success",
+  "ufdr_processed": 6
+}
+Response headers
+ access-control-allow-credentials: true 
+ content-length: 39 
+ content-type: application/json 
+ date: Wed,03 Dec 2025 13:50:04 GMT 
+ server: uvicorn 
+Responses
+
+Responses
+Curl
+
+curl -X 'POST' \
+  'http://127.0.0.1:8000/api/v1/crosscase/network-graph' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "case_ids": [67, 68]
+}
+'
+Request URL
+http://127.0.0.1:8000/api/v1/crosscase/network-graph
+Server response
+Code	Details
+200	
+Response body
+Download
+{
+  "nodes": [
+    {
+      "id": "ufdr_122",
+      "type": "ufdr",
+      "label": "UFDR 122"
+    },
+    {
+      "id": "phone_+914422889900",
+      "type": "phone",
+      "label": "+914422889900"
+    },
+    {
+      "id": "email_rajesh.kumar@arms.in",
+      "type": "email",
+      "label": "rajesh.kumar@arms.in"
+    },
+    {
+      "id": "domain_arms.in",
+      "type": "domain",
+      "label": "arms.in"
+    },
+    {
+      "id": "domain_rajesh.kumar",
+      "type": "domain",
+      "label": "rajesh.kumar"
+    },
+
+
+Curl
+
+curl -X 'POST' \
+  'http://127.0.0.1:8000/api/v1/crosscase/contacts/overlap' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "case_ids": [67, 68]
+}'
+Request URL
+http://127.0.0.1:8000/api/v1/crosscase/contacts/overlap
+
+Execute
+Clear
+Responses
+Curl
+
+curl -X 'POST' \
+  'http://127.0.0.1:8000/api/v1/crosscase/load' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "case_ids": [67, 68]
+}'
+Request URL
+http://127.0.0.1:8000/api/v1/crosscase/load
+Server response
+Code	Details
+200	
+Response body
+Download
+{
+  "total_text_artifacts": 3724,
+  "sample": [
+    {
+      "id": 31,
+      "type": "chat",
+      "text": "White box shipment sealed. 3 containers ready for dispatch from Chennai warehouse."
+    },
+    {
+      "id": 32,
+      "type": "chat",
+      "text": "Confirm the load weight and seal count. Use RB route only."
+    },
+    {
+      "id": 33,
+      "type": "chat",
+      "text": "All verified. 3 sealed containers. Starting transport to Bengaluru via Route C."
+    },
+    {
+      "id": 34,
+      "type": "chat",
+      "text": "Good. Coordinates locked: Chennai 13.0827, 80.2707. Next: Bengaluru 12.9716, 77.5946."
+    },
+    {
+      "id": 35,
+      "type": "chat",
+      "text": "Vehicle on RB route now. Secondary highways confirmed checkpoint-free. ETA Bengaluru: 6 hours."
+    },
+    {
+      "id": 36,
+      "type": "chat",
+      "text": "Perfect. At Bengaluru, coordinate with drug proceeds. Then proceed to Odisha 20.2961, 85.8245."
+    },
+    {
+      "id": 37,
+      "type": "chat",
+      "text": "Understood. Total after Bengaluru merge: 3.8 crores (3 crore arms + 80 lakh drugs)."
+    },
+    {
+      "id": 38,
+      "type": "chat",
+      "text": "Correct. Final destination Nagpur 21.1458, 79.0882. Wallet RZ-43xy-882 ready. Boss R confirmed."
+    },
+    {
+      "id": 39,
+      "type": "chat",
+      "text": "Route secured. Bhai-R notification sent. ETA Nagpur: 20 hours from Chennai."
+    },
+    {
+      "id": 40,
+      "type": "chat",
+      "text": "Maintain radio silence. Continue only. Conversion process begins upon arrival."
+    }
+  ]
+}
+Response headers
+ access-control-allow-credentials: true 
+ content-length: 1203 
+
+Responses
+Curl
+
+curl -X 'POST' \
+  'http://127.0.0.1:8000/api/v1/crosscase/api/v1/crosscase/chat-similarity' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "case_ids": [67, 68]
+}'
+Request URL
+http://127.0.0.1:8000/api/v1/crosscase/api/v1/crosscase/chat-similarity
+Server response
+Code	Details
+200	
+Response body
+Download
+{
+  "pairs": [
+    {
+      "text1": "International distribution: Chen Wei (China), Volkov (Russia), Al-Saud (Saudi), Mansouri (UAE), Tanaka (Japan).",
+      "text2": "International distribution ready: Chen Wei (China), Volkov (Russia), Al-Saud (Saudi), Mansouri (UAE), Tanaka (Japan).",
+      "similarity": 0.9888926753994617
+    },
+    {
+      "text1": "International distribution: Chen Wei (China), Volkov (Russia), Al-Saud (Saudi), Mansouri (UAE), Tanaka (Japan).",
+      "text2": "International distribution ready: Chen Wei (China), Volkov (Russia), Al-Saud (Saudi), Mansouri (UAE), Tanaka (Japan).",
+      "similarity": 0.9888926753994617
+    },
+    {
+      "text1": "International distribution: Chen Wei (China), Volkov (Russia), Al-Saud (Saudi), Mansouri (UAE), Tanaka (Japan).",
+      "text2": "International distribution ready: Chen Wei (China), Volkov (Russia), Al-Saud (Saudi), Mansouri (UAE), Tanaka (Japan).",
+      "similarity": 0.988892675399461\
+
+Responses
+Curl
+
+curl -X 'POST' \
+  'http://127.0.0.1:8000/api/v1/crosscase/summary' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "case_ids": [67, 68]
+}'
+Request URL
+http://127.0.0.1:8000/api/v1/crosscase/summary
+Server response
+Code	Details
+200	
+Response body
+Download
+{
+  "total_text_artifacts": 3724,
+  "unique_phones": 126,
+  "unique_emails": 105,
+  "unique_domains": 123,
+  "unique_names": 101,
+  "phones_sample": [
+    "+914455667788",
+    "+917700112233",
+    "+919800776655",
+    "+918765432125",
+    "+919876543217",
+    "+919998877665",
+    "+917654999888",
+    "+917712223344",
+
+curl -X 'POST' \
+  'http://127.0.0.1:8000/api/v1/crosscase/ai-report' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{
+  "case_ids": [67, 68]
+}'
+Request URL
+http://127.0.0.1:8000/api/v1/crosscase/ai-report
+Server response
+Code	Details
+200	
+Response body
+Download
+{
+  "report_id": 2,
+  "summary": "\nCROSS-CASE INTELLIGENCE REPORT\nGenerated: 2025-12-03 17:13:27.318818 UTC\n\nCases analyzed: [67, 68]\n\nCHAT SIMILARITY SCORE: 1.0000000000000002\n\nCASE SIMILARITY:\nEmbedding Similarity: 0.0\nEntity Similarity: 0.4\nChat Similarity: 1.0\nFinal Score: 0.28\n\nNETWORK GRAPH:\nNodes: 134\nEdges: 869\n\nTIMELINE EVENTS: 869\n",
+  "timeline_count": 869,
+  "case_similarity": {
+    "case_ids": [
+      67,
+      68
+    ],
+    "embedding_similarity": 0,
+    "entity_similarity": 0.4,
+    "chat_similarity": 1,
+    "final_similarity_score": 0.28
+  },
+  "chat_similarity": 1.0000000000000002,
+  "network_nodes": 134,
+  "network_edges": 869
+}
+
+Responses
+Curl
+
+curl -X 'GET' \
+  'http://127.0.0.1:8000/api/v1/crosscase/ai-report/pdf/2' \
+  -H 'accept: application/json'
+Request URL
+http://127.0.0.1:8000/api/v1/crosscase/ai-report/pdf/2
+Server response
+Code	Details
+200	
+Response body
+Download file
+Response headers
+ accept-ranges: byte

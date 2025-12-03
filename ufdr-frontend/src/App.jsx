@@ -15,7 +15,7 @@ import Notifications from "./pages/Notifications";
 import OfficerHeatmap from "./pages/OfficerHeatmap";
 import Evidence from "./pages/Evidence";
 import OfficerDashboard from "./pages/OfficerDashboard";
-
+import Crosscase from "./pages/Crosscase";
 /* =========================
     Auth Guard
 ========================= */
@@ -80,6 +80,7 @@ export default function App() {
           <Route path="/reports" element={<PrivateRoute><Reports /></PrivateRoute>} />
           <Route path="/notifications" element={<PrivateRoute><Notifications /></PrivateRoute>} />
           <Route path="/heatmap" element={<PrivateRoute><OfficerHeatmap /></PrivateRoute>} />
+          <Route path="/crosscase" element={<PrivateRoute><Crosscase /></PrivateRoute>} />
 
           {/* OFFICER DASHBOARD */}
           <Route path="/officer-dashboard" element={<PrivateRoute><OfficerDashboard /></PrivateRoute>} />
