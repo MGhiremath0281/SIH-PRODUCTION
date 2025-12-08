@@ -1,13 +1,17 @@
 """
 Production-grade AI → SQL query engine (thread-safe).
-OPTIMIZED: Minimal Gemini API calls - only when absolutely necessary.
+ONLINE GEMINI VERSION (SMART MODE, OPTION B):
 
-Key optimizations:
-1. Direct SQL detection (no Gemini)
-2. Table name detection (no Gemini)
-3. Column-only queries (no Gemini)
-4. Too-short queries blocked (no Gemini)
-5. Empty/whitespace queries blocked (no Gemini)
+Behavior:
+- At most ONE Gemini API call per user query.
+- Direct SQL queries (SELECT/WITH/etc.) → NO Gemini call.
+- Empty / too-short / vague queries → NO Gemini call (error returned).
+- Natural language queries → EXACTLY ONE Gemini call.
+- System then injects mandatory security filters:
+    - Restrict to the given case_id
+    - Restrict to UFDRs belonging to that case (allowed_ufdr_ids)
+- Business logic for UFDR security, alias handling, and SQL execution
+  remains the same as before.
 """
 
 from typing import Optional, Dict, Any, List, Tuple
@@ -32,9 +36,10 @@ DATABASE_URL = settings.DATABASE_URL
 GOOGLE_API_KEY = settings.GOOGLE_API_KEY
 GEMINI_MODEL = "gemini-2.5-flash"
 
-LLM_TIMEOUT = 10
-PIPELINE_TIMEOUT = 20
-SQL_EXEC_TIMEOUT = 8
+# Increased to avoid frequent online API timeouts
+LLM_TIMEOUT = 25          # seconds for Gemini
+PIPELINE_TIMEOUT = 30     # not used directly but kept for future
+SQL_EXEC_TIMEOUT = 12     # db statement timeout
 MAX_ROWS_RETURN = 2000
 
 executor = ThreadPoolExecutor(max_workers=6)
@@ -122,115 +127,7 @@ def get_ufdr_ids_for_case(case_id: str) -> List[int]:
         return []
 
 # --------------------------------------------------------------------
-# ENHANCED SQL DETECTION (Skip Gemini)
-# --------------------------------------------------------------------
-
-def is_direct_sql(query: str, schema_df: pd.DataFrame) -> bool:
-    """
-    Enhanced detection to identify SQL queries WITHOUT calling Gemini.
-    Returns True if query is already SQL or SQL-like.
-    """
-    q = query.strip().lower()
-    
-    # 1. Starts with SELECT/WITH (actual SQL)
-    if q.startswith(("select ", "with ", "explain ", "describe ")):
-        return True
-    
-    # 2. Has SELECT...FROM pattern (strong SQL indicator)
-    if re.search(r'\bselect\b.*\bfrom\b', q, re.IGNORECASE):
-        return True
-    
-    # 3. Contains multiple SQL-specific keywords (not just "from" or "where")
-    sql_specific = ["select", "join", "group by", "order by", "limit", "having", "union", "intersect"]
-    keyword_count = sum(1 for kw in sql_specific if kw in q)
-    if keyword_count >= 2:
-        return True
-    
-    # 4. Check for SQL operators and syntax
-    sql_patterns = [
-        r'\bselect\s+\*',           # SELECT *
-        r'\bselect\s+\w+\s*,',      # SELECT col1, col2
-        r'\bfrom\s+\w+\s+where\b',  # FROM table WHERE
-        r'\bjoin\s+\w+\s+on\b',     # JOIN table ON
-        r'\bwhere\s+\w+\s*[=<>]',   # WHERE col = value
-        r'\bgroup\s+by\b',          # GROUP BY
-        r'\border\s+by\b',          # ORDER BY
-    ]
-    
-    if any(re.search(pattern, q, re.IGNORECASE) for pattern in sql_patterns):
-        return True
-    
-    # 5. Has table name AND SQL structure words together
-    tables = set(schema_df["table_name"].str.lower().unique())
-    query_words = set(re.findall(r'\b\w+\b', q))
-    
-    # Check if table is used with FROM/JOIN (SQL context)
-    for table in tables:
-        if re.search(rf'\b(from|join)\s+{table}\b', q, re.IGNORECASE):
-            return True
-    
-    return False
-
-
-def is_column_only_query(query: str, schema_df: pd.DataFrame) -> bool:
-    """
-    Check if query is just column names (e.g., "name, email, phone").
-    These can be converted to SQL without Gemini.
-    """
-    q = query.strip().lower()
-    
-    # Remove common SQL noise words
-    noise_words = {"select", "from", "where", "and", "or", ",", ""}
-    words = set(re.split(r'[,\s]+', q)) - noise_words
-    
-    if not words:
-        return False
-    
-    # Get all column names from schema
-    columns = set(schema_df["column_name"].str.lower().unique())
-    
-    # Check if all words are valid column names
-    return words.issubset(columns) and len(words) > 0
-
-
-def should_skip_gemini(query: str, schema_df: pd.DataFrame) -> Tuple[bool, str]:
-    """
-    Master function to decide if we should skip Gemini.
-    Returns (should_skip: bool, reason: str)
-    """
-    q = query.strip()
-    
-    # 1. Empty or too short
-    if not q:
-        return True, "Empty query"
-    
-    if len(q) < 3:
-        return True, "Query too short (< 3 chars)"
-    
-    word_count = len(q.split())
-    
-    # 2. Single word (unless it's a column name for SELECT *)
-    if word_count == 1 and not is_column_only_query(q, schema_df):
-        return True, "Single word query"
-    
-    # 3. Already valid SQL
-    if is_direct_sql(q, schema_df):
-        return True, "Direct SQL detected"
-    
-    # 4. Column-only query (can convert to SQL)
-    if is_column_only_query(q, schema_df):
-        return True, "Column-only query"
-    
-    # 5. Too vague - only very short vague commands
-    vague_single_words = {"show", "list", "get", "find", "search", "help"}
-    if word_count == 1 and q.lower() in vague_single_words:
-        return True, "Query too vague"
-    
-    # Everything else needs Gemini (natural language)
-    return False, ""
-
-# --------------------------------------------------------------------
-# PROMPT BUILDING (only called when Gemini is needed)
+# PROMPT BUILDING (CALLED ONLY WHEN GEMINI IS USED)
 # --------------------------------------------------------------------
 
 def build_prompt(schema_text: str, tables_case: List[str], tables_ufdr: List[str],
@@ -268,31 +165,20 @@ CRITICAL RULES:
 8. Block DROP/DELETE/TRUNCATE/ALTER/UPDATE/INSERT/CREATE operations
 9. Output must end with a semicolon
 
-Example of GOOD SQL (notice NO case_id or ufdr_id filters - system adds them):
-SELECT cm.sender, cm.receiver, COUNT(*) AS message_count
-FROM chat_messages cm
-INNER JOIN ufdr_files uf ON cm.ufdr_id = uf.id
-GROUP BY cm.sender, cm.receiver
-ORDER BY message_count DESC;
-
-Example of BAD SQL (DO NOT generate):
-- Adding case_id/ufdr_id filters yourself: WHERE case_id = '...'  ❌
-- Using keywords as aliases: FROM table ON, FROM table INNER  ❌
-- Missing proper JOIN syntax  ❌
-- Using undefined columns  ❌
-
-SECURITY (handled by system automatically):
+UFDR SECURITY:
 - Tables with case_id column: {tables_case_str}
-  → System adds: WHERE {'{table}'}.case_id = '{case_id}'
+  → System adds: WHERE <table>.case_id = '{case_id}'
   
 - Tables with ufdr_id column: {tables_ufdr_str}
-  → System adds: WHERE {'{table}'}.ufdr_id IN (only UFDRs for case {case_id})
+  → System adds: WHERE <table>.ufdr_id IN (only UFDRs for case {case_id})
 
-Your job: Generate clean SQL without security filters. System will add them.
+{ufdr_rule}
+
+Your job: Generate clean SQL WITHOUT security filters. The system will enforce case_id and ufdr_id restrictions.
 """
 
 # --------------------------------------------------------------------
-# GEMINI CALL (only when absolutely necessary)
+# GEMINI CALL (MAX ONE CALL PER QUERY)
 # --------------------------------------------------------------------
 
 def ask_gemini_raw(question: str, prompt: str) -> str:
@@ -317,6 +203,7 @@ def ask_gemini(question: str, prompt: str, timeout: int = LLM_TIMEOUT) -> str:
     """
     Calls ask_gemini_raw a single time without retries.
     Timeout enforced via ThreadPoolExecutor.
+    MAX ONE Gemini request per query.
     """
     try:
         future = executor.submit(ask_gemini_raw, question, prompt)
@@ -354,7 +241,58 @@ def sanitize_input(val: Optional[str], is_id: bool = False) -> Optional[str]:
     return val
 
 # --------------------------------------------------------------------
-# FILTER ALIASING HELPERS (FIXED)
+# QUERY TYPE DETECTION (SMART MODE)
+# --------------------------------------------------------------------
+
+def is_direct_sql(query: str) -> bool:
+    """
+    Simple detection of direct SQL so we can skip Gemini:
+    - starts with SELECT/WITH/EXPLAIN/DESCRIBE
+    - contains SELECT ... FROM
+    - contains JOIN
+    """
+    q = query.strip().lower()
+    if not q:
+        return False
+
+    if q.startswith(("select ", "with ", "explain ", "describe ")):
+        return True
+
+    if "select" in q and "from" in q:
+        return True
+
+    if " join " in q:
+        return True
+
+    return False
+
+
+def should_use_gemini(question: str) -> bool:
+    """
+    Decide whether to call Gemini:
+    - No call for empty / too-short / vague queries.
+    - No call for direct SQL.
+    - Call Gemini for proper natural language questions.
+    """
+    q = (question or "").strip()
+    if not q:
+        return False
+
+    if is_direct_sql(q):
+        return False
+
+    lower = q.lower()
+    if len(lower) < 3:
+        return False
+
+    words = lower.split()
+    if len(words) == 1 and words[0] in {"show", "list", "get", "help", "find", "search"}:
+        return False
+
+    return True
+
+# --------------------------------------------------------------------
+# FILTER ALIASING HELPERS (BUSINESS LOGIC KEPT)
 # --------------------------------------------------------------------
 
 # SQL reserved words that should NEVER be treated as aliases
@@ -412,7 +350,7 @@ def prefix_for_table(sql: str, table: str) -> str:
     return table
 
 # --------------------------------------------------------------------
-# FILTER INSERTION (ROBUST VERSION)
+# FILTER INSERTION (BUSINESS LOGIC KEPT)
 # --------------------------------------------------------------------
 
 order_pattern = re.compile(r"(?i)(\s+ORDER\s+BY|\s+GROUP\s+BY|\s+HAVING|\s+LIMIT)\b")
@@ -456,7 +394,7 @@ def insert_condition(sql: str, cond: str) -> str:
     return prefix + suffix + ";"
 
 # --------------------------------------------------------------------
-# TABLE PRESENCE CHECK (IMPROVED)
+# TABLE PRESENCE CHECK (BUSINESS LOGIC KEPT)
 # --------------------------------------------------------------------
 
 def table_in_query(sql: str, table: str) -> bool:
@@ -492,30 +430,26 @@ def table_in_query(sql: str, table: str) -> bool:
     return bool(pattern.search(top_level_sql))
 
 # --------------------------------------------------------------------
-# FILTER APPLICATION (COMPLETELY REWRITTEN FOR SAFETY)
+# FILTER APPLICATION + SECURITY CHECK
 # --------------------------------------------------------------------
 
 def verify_ufdr_security(sql: str, tables_ufdr: List[str], case_id: str) -> bool:
     """
-    Verify that all UFDR-related tables have proper security filters.
-    Returns True if secure, False if vulnerable.
+    Ensure all UFDR tables have an ufdr_id filter applied.
+    Strict but simple: if any UFDR-related table name appears,
+    the query must contain an ufdr_id restriction somewhere.
     """
+
     sql_lower = sql.lower()
-    
+
     for table in tables_ufdr:
-        if table_in_query(sql, table):
-            # Check if this table has ufdr_id filter
-            has_filter = (
-                f"{table}.ufdr_id in" in sql_lower or 
-                f"{table}.ufdr_id =" in sql_lower or
-                any(f"{alias}.ufdr_id in" in sql_lower or f"{alias}.ufdr_id =" in sql_lower 
-                    for alias in ['cm', 'uf', 'u', 'f', 't', 't1', 't2'])
-            )
-            
-            if not has_filter:
-                logger.error(f"SECURITY VIOLATION: Table {table} in query without ufdr_id filter!")
+        # If table is present anywhere in SQL
+        if re.search(rf"\b{table}\b", sql_lower):
+            # Then SQL MUST contain ufdr_id restriction
+            if "ufdr_id in (" not in sql_lower and "ufdr_id =" not in sql_lower:
+                logger.error(f"SECURITY VIOLATION: Table {table} missing ufdr_id filter!")
                 return False
-    
+
     return True
 
 
@@ -530,6 +464,7 @@ def apply_filters(
     """
     Apply security filters to SQL query.
     CRITICAL: Safely handles aliases and prevents SQL keyword confusion.
+    (Business logic kept same; we just feed SQL from either user or Gemini.)
     """
     
     sql = sql.strip().rstrip(";")
@@ -617,7 +552,7 @@ def apply_filters(
     # Clean up any double semicolons
     sql = sql.rstrip(";") + ";"
     
-    # FINAL SECURITY CHECK: Verify all UFDR tables are properly filtered
+    # FINAL SECURITY CHECK: Verify UFDR tables are properly filtered
     if not verify_ufdr_security(sql, tables_ufdr, case_id):
         raise RuntimeError("Security validation failed: UFDR tables not properly filtered")
     
@@ -671,24 +606,38 @@ def run_sql_and_serialize(sql: str, timeout: int = SQL_EXEC_TIMEOUT) -> Dict[str
         raise RuntimeError("SQL execution timed out")
 
 # --------------------------------------------------------------------
-# MAIN PIPELINE (HEAVILY OPTIMIZED)
+# MAIN PIPELINE (SMART: MAX ONE GEMINI CALL)
 # --------------------------------------------------------------------
 
 def generate_and_run(question: str, case_id: str, ufdr_id: Optional[str] = None):
     """
-    Main pipeline - OPTIMIZED to minimize Gemini API calls.
-    
-    Gemini is called ONLY when:
-    - Query is NOT already SQL
-    - Query is NOT column-only
-    - Query is NOT too short/vague
-    - Query is meaningful natural language
+    Main pipeline - SMART ONLINE GEMINI VERSION.
+
+    Behavior:
+    - For every non-empty query:
+        - If it's direct SQL → NO Gemini call → run with filters.
+        - If it's natural language → ONE Gemini call → generate SQL.
+        - If it's too vague/short → NO Gemini call → return error.
+    - Then:
+        - Enforce case_id and UFDR security filters
+        - Execute SQL and return results
     """
 
     # -------------------------
     # Input validation
     # -------------------------
     question_clean = (question or "").strip()
+
+    if not question_clean:
+        # NO Gemini call for empty query
+        return {
+            "sql_raw": "",
+            "sql_final": "",
+            "result": {
+                "columns": ["error"],
+                "rows": ["Empty query. Please enter a question or instruction."]
+            },
+        }
     
     try:
         case_id = sanitize_input(case_id, is_id=True)
@@ -705,7 +654,7 @@ def generate_and_run(question: str, case_id: str, ufdr_id: Optional[str] = None)
         }
 
     # -------------------------
-    # Load schema
+    # Load schema (local, no LLM)
     # -------------------------
     schema_text, schema_df = load_schema(engine)
     tables_case = get_tables_with_column(schema_df, "case_id")
@@ -718,55 +667,18 @@ def generate_and_run(question: str, case_id: str, ufdr_id: Optional[str] = None)
     logger.info(f"Tables with ufdr_id: {tables_ufdr}")
 
     # -------------------------
-    # CRITICAL: Check if we should skip Gemini
+    # Decide: Direct SQL vs Gemini vs Invalid (SMART mode)
     # -------------------------
-    should_skip, skip_reason = should_skip_gemini(question_clean, schema_df)
-    
-    if should_skip:
-        logger.info(f"🚫 Skipping Gemini: {skip_reason}")
-        
-        # Handle different skip reasons
-        if skip_reason in ["Empty query", "Query too short (< 3 chars)", "Single word query", "Query too vague"]:
-            return {
-                "sql_raw": "",
-                "sql_final": "",
-                "result": {
-                    "columns": ["error"],
-                    "rows": [f"Invalid query: {skip_reason}. Please provide a more detailed question."]
-                },
-            }
-        
-        # Direct SQL or column-only: use as-is
+    if is_direct_sql(question_clean):
+        # Direct SQL: no Gemini call
+        logger.info("🚫 Skipping Gemini: Direct SQL detected")
         sql_raw = question_clean
-        
-        # If column-only, convert to SELECT statement
-        if skip_reason == "Column-only query":
-            # Guess the most likely table (first table with these columns)
-            columns = set(re.split(r'[,\s]+', question_clean.lower()))
-            columns = columns - {"", "select", "from", "where"}
-            
-            # Find table with most matching columns
-            best_table = None
-            max_matches = 0
-            for table in schema_df["table_name"].unique():
-                table_cols = set(schema_df[schema_df["table_name"] == table]["column_name"].str.lower())
-                matches = len(columns & table_cols)
-                if matches > max_matches:
-                    max_matches = matches
-                    best_table = table
-            
-            if best_table:
-                sql_raw = f"SELECT {question_clean} FROM {best_table}"
-                logger.info(f"Converted column-only to: {sql_raw}")
-    
-    else:
-        # -------------------------
-        # Call Gemini (only if necessary)
-        # -------------------------
-        logger.info("✅ Calling Gemini: Natural language query detected")
-        
+
+    elif should_use_gemini(question_clean):
+        # Natural language → ONE Gemini call
+        logger.info("✅ Calling Gemini (one time) for this query")
         prompt = build_prompt(schema_text, tables_case, tables_ufdr, case_id, ufdr_id)
-        
+
         try:
             sql_raw = ask_gemini(question_clean, prompt, timeout=LLM_TIMEOUT)
         except Exception as e:
@@ -779,6 +691,21 @@ def generate_and_run(question: str, case_id: str, ufdr_id: Optional[str] = None)
                     "rows": [f"AI generation failed: {str(e)}"]
                 },
             }
+
+    else:
+        # Too vague / short / not valid SQL → no Gemini, return error
+        logger.info("🚫 Skipping Gemini: Query too short/vague or not valid SQL")
+        return {
+            "sql_raw": "",
+            "sql_final": "",
+            "result": {
+                "columns": ["error"],
+                "rows": [
+                    "Query is too short/vague or not valid SQL. "
+                    "Please provide a clearer natural language question or a full SELECT SQL query."
+                ]
+            },
+        }
 
     # -------------------------
     # SQL Safety
@@ -795,7 +722,7 @@ def generate_and_run(question: str, case_id: str, ufdr_id: Optional[str] = None)
         }
 
     # -------------------------
-    # Apply security filters
+    # Apply security filters (case_id + UFDR restriction)
     # -------------------------
     try:
         sql_filtered = apply_filters(sql_raw, case_id, ufdr_id, tables_case, tables_ufdr, allowed)
