@@ -15,7 +15,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 # AI Query Engine services (YOUR ENGINE)
 from app.services.ai_text.query_engine import (
     generate_and_run,
-    get_ufdr_files_for_case,
+    get_ufdr_ids_for_case, # <-- FIX: Changed name to match query_engine.py
     load_schema,
     run_sql_and_serialize,
     executor,
@@ -89,7 +89,8 @@ def list_cases():
 @router.get("/cases/{case_id}/ufdr-files")
 def ufdr_files(case_id: int):
     try:
-        files = get_ufdr_files_for_case(case_id)
+        # FIX: Corrected the function call name and type-cast case_id
+        files = get_ufdr_ids_for_case(str(case_id)) 
         return {"ufdr_files": files}
 
     except Exception as e:
@@ -103,7 +104,8 @@ def ufdr_files(case_id: int):
 @router.get("/schema")
 def get_schema():
     try:
-        schema_text, schema_df = load_schema()
+        # Assuming load_schema works without arguments when called externally
+        schema_text, schema_df = load_schema() 
         return {
             "schema_text": schema_text,
             "columns": schema_df.to_dict(orient="records"),

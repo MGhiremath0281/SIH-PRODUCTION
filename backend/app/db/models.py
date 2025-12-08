@@ -82,13 +82,15 @@ class ChatMessage(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
-    sender = Column(String(100))
-    receiver = Column(String(100))
+
+    sender = Column(Text)
+    receiver = Column(Text)
     timestamp = Column(DateTime)
     text = Column(Text)
-    platform = Column(String(50))
+    platform = Column(Text)
 
     ufdr_file = relationship("UFDRFile", back_populates="chats")
+
 
 
 # ==============================
@@ -99,13 +101,17 @@ class CallLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     ufdr_id = Column(Integer, ForeignKey("ufdr_files.id", ondelete="CASCADE"))
-    caller = Column(String(50))
-    callee = Column(String(50))
+
+    caller = Column(Text)         # extended for long names
+    callee = Column(Text)         # extended for long names
     timestamp = Column(DateTime)
     duration_seconds = Column(Integer)
     call_type = Column(String(50))
+    source = Column(Text)         # NEW
 
+    # FIXED relationship
     ufdr_file = relationship("UFDRFile", back_populates="calls")
+
 
 
 # ==============================
@@ -155,6 +161,8 @@ class BrowserHistory(Base):
     case_tag = Column(String(100))
 
     visit_time = Column(DateTime)
+
+    visit_count = Column(Integer, nullable=True)   # <-- REQUIRED
 
     ufdr_file = relationship("UFDRFile")
 
@@ -207,9 +215,11 @@ class UFDRIntel(Base):
     intel_type = Column(String(50))
     intel_key = Column(String(255))
     intel_value = Column(Text)
+    extra_info = Column(Text)   # <---- ADD THIS
     created_at = Column(DateTime, default=datetime.utcnow)
 
     ufdr_file = relationship("UFDRFile", back_populates="intel")
+
 
 
 # ==============================

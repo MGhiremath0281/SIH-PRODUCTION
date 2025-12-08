@@ -1,6 +1,5 @@
 import json
 from sqlalchemy.orm import Session
-
 from app.db import models
 from app.services.crypto.aes_decryptor import decrypt_bytes
 from app.services.ingestion.metadata_extractor import normalize_timestamp
@@ -15,16 +14,14 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
     print(f"[DEBUG] Decrypted size: {len(decrypted)}")
     print(f"[DEBUG] First 300 chars:\n{decrypted[:300].decode(errors='ignore')}")
 
-    # Load decrypted JSON safely
+    # Load JSON safely
     try:
         payload = json.loads(decrypted.decode("utf-8"))
     except Exception as e:
         print(f"[CALLS] JSON decode failed: {e}")
         return
 
-    # Accept either {"data":[...]} OR plain [...]
     rows = payload["data"] if isinstance(payload, dict) and "data" in payload else payload
-
     if not isinstance(rows, list):
         print("[CALLS] ERROR: rows is not a list")
         return
@@ -33,67 +30,62 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
 
     for row in rows:
 
-        # UFDR XML export uses wrapper: {"source": ..., "data": {...}}
-        if isinstance(row, dict) and "data" in row and isinstance(row["data"], dict):
-            data = row["data"]
-        else:
-            data = row
-
+        # Flatten {"data": {...}}
+        data = row["data"] if isinstance(row, dict) and "data" in row else row
         if not isinstance(data, dict):
             continue
 
-        # ===========================
-        # Field Extraction (Flexible)
-        # ===========================
-        caller = (
-            data.get("CallerNumber")
-            or data.get("Caller")
-            or "Unknown"
-        )
+        timestamp = data.get("timestamp")
+        source = data.get("source") or "Unknown"
+        direction = data.get("direction") or "Unknown"
+        duration_raw = data.get("duration")
+        parties = data.get("parties", [])
 
-        callee = (
-            data.get("ReceiverNumber")
-            or data.get("Callee")
-            or "Unknown"
-        )
+        # Duration → seconds
+        duration_seconds = 0
+        if isinstance(duration_raw, str) and ":" in duration_raw:
+            try:
+                h, m, s = duration_raw.split(":")
+                duration_seconds = int(h) * 3600 + int(m) * 60 + int(float(s))
+            except:
+                duration_seconds = 0
 
-        call_type = (
-            data.get("CallType")
-            or data.get("Type")
-            or data.get("type")
-            or "Unknown"
-        )
+        # Detect caller/callee
+        caller = "Unknown"
+        callee = "Unknown"
 
-        timestamp = (
-            data.get("CallTimestamp")
-            or data.get("Timestamp")
-            or None
-        )
+        from_party = None
+        to_party = None
 
-        duration = (
-            data.get("CallDuration")
-            or data.get("Duration")
-            or 0
-        )
+        for p in parties:
+            role = str(p.get("role", "")).lower()
+            if role == "from":
+                from_party = p.get("name") or p.get("id")
+            elif role == "to":
+                to_party = p.get("name") or p.get("id")
 
-        # ===========================
-        # Create CallLog entry
-        # ===========================
+        # Apply direction rules
+        caller = (from_party or "Unknown")
+        callee = (to_party or "Unknown")
+
+        # Clean long values
+        caller = str(caller)
+        callee = str(callee)
+        source = str(source)
+
         call = models.CallLog(
             ufdr_id=ufdr_id,
-            caller=str(caller),
-            callee=str(callee),
+            caller=caller,
+            callee=callee,
             timestamp=normalize_timestamp(timestamp) if timestamp else None,
-            duration_seconds=int(duration),
-            call_type=str(call_type)
+            duration_seconds=duration_seconds,
+            call_type=direction,
+            source=source  # NOW VALID
         )
 
         db.add(call)
         imported_count += 1
 
-    # ===========================
-    # Save Results
-    # ===========================
     if imported_count == 0:
         print("[CALLS] ERROR: No valid calls parsed")
         return

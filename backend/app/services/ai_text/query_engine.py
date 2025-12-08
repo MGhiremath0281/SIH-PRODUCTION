@@ -1,84 +1,89 @@
-# app/services/query_engine.py
 """
-Production-grade AI -> SQL query engine (thread-safe).
-Responsibilities:
-- Schema introspection
-- Build safe prompts for Gemini
-- Call Gemini safely (threaded, retry/backoff)
-- Insert case_id/ufdr_id filters only where applicable
-- Block destructive SQL
-- Execute SQL in worker thread with timeout
-- Serialize results (with row limit)
+Production-grade AI → SQL query engine (thread-safe).
+OPTIMIZED: Minimal Gemini API calls - only when absolutely necessary.
+
+Key optimizations:
+1. Direct SQL detection (no Gemini)
+2. Table name detection (no Gemini)
+3. Column-only queries (no Gemini)
+4. Too-short queries blocked (no Gemini)
+5. Empty/whitespace queries blocked (no Gemini)
 """
+
 from typing import Optional, Dict, Any, List, Tuple
 import logging
 import re
 import time
-import json
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from functools import partial
 
 import pandas as pd
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.engine import Engine, Result
 
-
-
-# LLM client - keep using google.generativeai as before
-import google.generativeai as genai
-
-# Config from your project
+from google import genai
 from app.core.config import settings
 
-# ------------------------
+# --------------------------------------------------------------------
+# CONFIG
+# --------------------------------------------------------------------
 
-# Configuration
-# ------------------------
 DATABASE_URL = settings.DATABASE_URL
 GOOGLE_API_KEY = settings.GOOGLE_API_KEY
-GEMINI_MODEL = "models/gemini-2.5-flash"
+GEMINI_MODEL = "gemini-2.5-flash"
 
-# Timeouts (seconds)
-LLM_TIMEOUT = 10        # how long we'll wait for Gemini generation
-PIPELINE_TIMEOUT = 20    # total allowed time for full pipeline per request
-SQL_EXEC_TIMEOUT = 8     # how long to wait for SQL execution
-MAX_ROWS_RETURN = 2000   # hard-cap on rows serialized (prevent OOM)
+LLM_TIMEOUT = 10
+PIPELINE_TIMEOUT = 20
+SQL_EXEC_TIMEOUT = 8
+MAX_ROWS_RETURN = 2000
 
-# Thread pool for blocking work (LLM + SQL)
 executor = ThreadPoolExecutor(max_workers=6)
 
 logger = logging.getLogger("query_engine")
 logger.setLevel(logging.INFO)
 
-# --- Initialize ---
-if GOOGLE_API_KEY == "YOUR_API_KEY":
-    logger.critical("Configuration Error: GOOGLE_API_KEY is a placeholder.")
-    # Exit or raise an exception if in a critical startup path
-    # sys.exit(1)
+engine: Engine
 
-genai.configure(api_key=GOOGLE_API_KEY)
+# --------------------------------------------------------------------
+# INITIALIZATION
+# --------------------------------------------------------------------
 
-# Global engine for thread-safe access with robust connection check
+if GOOGLE_API_KEY in ["YOUR_API_KEY", "YOUR_NEW_AND_VALID_GEMINI_API_KEY_HERE", ""]:
+    raise ValueError("Invalid Google API Key. Update app/core/config.py")
+
 try:
-    if DATABASE_URL == "postgresql+psycopg2://user:password@host:port/dbname":
-        raise ValueError("DATABASE_URL is a placeholder. Please update your settings.")
-    
-    engine = create_engine(DATABASE_URL, future=True, pool_pre_ping=True)
-    
-    # Quick connection test
-    with engine.connect() as conn:
-        conn.execute(text("SELECT 1"))
-    logger.info("Database connection successfully tested.")
-
+    client = genai.Client(api_key=GOOGLE_API_KEY)
+    logger.info("Gemini client initialized successfully.")
 except Exception as e:
-    logger.critical("Failed to connect to database or configuration error: %s", e)
-    # Re-raise to prevent the service from starting with a broken connection
+    logger.critical("Gemini client initialization failed: %s", e)
     raise
 
-# ------------------------
-# Helper: schema introspection
-# ------------------------
+try:
+    if "user:password" in DATABASE_URL:
+        raise ValueError("DATABASE_URL placeholder detected.")
+
+    connect_args = {"options": f"-c statement_timeout={SQL_EXEC_TIMEOUT * 1000}"}
+
+    engine = create_engine(
+        DATABASE_URL,
+        future=True,
+        pool_pre_ping=True,
+        connect_args=connect_args
+    )
+
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+
+    logger.info("Database connected successfully.")
+
+except Exception as e:
+    logger.critical("Database initialization failed: %s", e)
+    raise
+
+# --------------------------------------------------------------------
+# SCHEMA INTROSPECTION
+# --------------------------------------------------------------------
+
 def load_schema(engine: Engine) -> Tuple[str, pd.DataFrame]:
     sql = """
     SELECT table_name, column_name, data_type
@@ -86,193 +91,432 @@ def load_schema(engine: Engine) -> Tuple[str, pd.DataFrame]:
     WHERE table_schema = 'public'
     ORDER BY table_name, ordinal_position;
     """
-    # Using a fresh connection inside the function call
+
     with engine.connect() as conn:
         df = pd.read_sql(text(sql), conn)
 
-    schema_text_lines: List[str] = []
-    for table in df["table_name"].unique():
-        cols = df[df["table_name"] == table]["column_name"].tolist()
-        schema_text_lines.append(f"- {table}({', '.join(cols)})")
+    lines = []
+    for t in df["table_name"].unique():
+        cols = df[df["table_name"] == t]["column_name"].tolist()
+        lines.append(f"- {t}({', '.join(cols)})")
 
-    schema_text = "\n".join(schema_text_lines)
-    return schema_text, df
-
-
-def get_tables_with_column(schema_df: pd.DataFrame, column_name: str) -> List[str]:
-    return schema_df[schema_df["column_name"] == column_name]["table_name"].unique().tolist()
+    return "\n".join(lines), df
 
 
-# ------------------------
-# Helper to get all UFDR IDs for the case
-# ------------------------
+def get_tables_with_column(df: pd.DataFrame, column_name: str) -> List[str]:
+    return df[df["column_name"] == column_name]["table_name"].unique().tolist()
+
+# --------------------------------------------------------------------
+# UFDR HELPERS
+# --------------------------------------------------------------------
+
 def get_ufdr_ids_for_case(case_id: str) -> List[int]:
-    """Retrieves a list of all UFDR IDs belonging to the given case_id."""
-    # Note: case_id is sanitized before this call in generate_and_run
-    sql = "SELECT id FROM ufdr_files WHERE case_id = :case_id;"
+    sql = "SELECT id FROM ufdr_files WHERE case_id = :case_id"
+
     try:
         with engine.connect() as conn:
-            # Correctly using parameterization here
             rows = conn.execute(text(sql), {"case_id": case_id}).fetchall()
         return [r[0] for r in rows]
-    except SQLAlchemyError as e:
-        logger.error(f"Error fetching UFDR IDs for case {case_id}: {e}")
+    except Exception:
+        logger.exception("Failed to fetch UFDR IDs")
         return []
 
-# ------------------------
-# Prompt builder & LLM call
-# ------------------------
-def build_prompt(
-    schema_text: str,
-    tables_case: List[str],
-    tables_ufdr: List[str],
-    case_id: str,
-    ufdr_id: Optional[str],
-) -> str:
+# --------------------------------------------------------------------
+# ENHANCED SQL DETECTION (Skip Gemini)
+# --------------------------------------------------------------------
+
+def is_direct_sql(query: str, schema_df: pd.DataFrame) -> bool:
+    """
+    Enhanced detection to identify SQL queries WITHOUT calling Gemini.
+    Returns True if query is already SQL or SQL-like.
+    """
+    q = query.strip().lower()
+    
+    # 1. Starts with SELECT/WITH (actual SQL)
+    if q.startswith(("select ", "with ", "explain ", "describe ")):
+        return True
+    
+    # 2. Has SELECT...FROM pattern (strong SQL indicator)
+    if re.search(r'\bselect\b.*\bfrom\b', q, re.IGNORECASE):
+        return True
+    
+    # 3. Contains multiple SQL-specific keywords (not just "from" or "where")
+    sql_specific = ["select", "join", "group by", "order by", "limit", "having", "union", "intersect"]
+    keyword_count = sum(1 for kw in sql_specific if kw in q)
+    if keyword_count >= 2:
+        return True
+    
+    # 4. Check for SQL operators and syntax
+    sql_patterns = [
+        r'\bselect\s+\*',           # SELECT *
+        r'\bselect\s+\w+\s*,',      # SELECT col1, col2
+        r'\bfrom\s+\w+\s+where\b',  # FROM table WHERE
+        r'\bjoin\s+\w+\s+on\b',     # JOIN table ON
+        r'\bwhere\s+\w+\s*[=<>]',   # WHERE col = value
+        r'\bgroup\s+by\b',          # GROUP BY
+        r'\border\s+by\b',          # ORDER BY
+    ]
+    
+    if any(re.search(pattern, q, re.IGNORECASE) for pattern in sql_patterns):
+        return True
+    
+    # 5. Has table name AND SQL structure words together
+    tables = set(schema_df["table_name"].str.lower().unique())
+    query_words = set(re.findall(r'\b\w+\b', q))
+    
+    # Check if table is used with FROM/JOIN (SQL context)
+    for table in tables:
+        if re.search(rf'\b(from|join)\s+{table}\b', q, re.IGNORECASE):
+            return True
+    
+    return False
+
+
+def is_column_only_query(query: str, schema_df: pd.DataFrame) -> bool:
+    """
+    Check if query is just column names (e.g., "name, email, phone").
+    These can be converted to SQL without Gemini.
+    """
+    q = query.strip().lower()
+    
+    # Remove common SQL noise words
+    noise_words = {"select", "from", "where", "and", "or", ",", ""}
+    words = set(re.split(r'[,\s]+', q)) - noise_words
+    
+    if not words:
+        return False
+    
+    # Get all column names from schema
+    columns = set(schema_df["column_name"].str.lower().unique())
+    
+    # Check if all words are valid column names
+    return words.issubset(columns) and len(words) > 0
+
+
+def should_skip_gemini(query: str, schema_df: pd.DataFrame) -> Tuple[bool, str]:
+    """
+    Master function to decide if we should skip Gemini.
+    Returns (should_skip: bool, reason: str)
+    """
+    q = query.strip()
+    
+    # 1. Empty or too short
+    if not q:
+        return True, "Empty query"
+    
+    if len(q) < 3:
+        return True, "Query too short (< 3 chars)"
+    
+    word_count = len(q.split())
+    
+    # 2. Single word (unless it's a column name for SELECT *)
+    if word_count == 1 and not is_column_only_query(q, schema_df):
+        return True, "Single word query"
+    
+    # 3. Already valid SQL
+    if is_direct_sql(q, schema_df):
+        return True, "Direct SQL detected"
+    
+    # 4. Column-only query (can convert to SQL)
+    if is_column_only_query(q, schema_df):
+        return True, "Column-only query"
+    
+    # 5. Too vague - only very short vague commands
+    vague_single_words = {"show", "list", "get", "find", "search", "help"}
+    if word_count == 1 and q.lower() in vague_single_words:
+        return True, "Query too vague"
+    
+    # Everything else needs Gemini (natural language)
+    return False, ""
+
+# --------------------------------------------------------------------
+# PROMPT BUILDING (only called when Gemini is needed)
+# --------------------------------------------------------------------
+
+def build_prompt(schema_text: str, tables_case: List[str], tables_ufdr: List[str],
+                 case_id: str, ufdr_id: Optional[str]) -> str:
+
     tables_case_str = ", ".join(tables_case) if tables_case else "None"
     tables_ufdr_str = ", ".join(tables_ufdr) if tables_ufdr else "None"
 
-    # The prompt should only instruct the LLM on how to apply the *specific* ufdr_id filter.
-    ufdr_filter_rule = (
-        f"- Tables with ufdr_id: {tables_ufdr_str}\n"
-        f"  (Note: All queries to these tables are *guaranteed* to be restricted to UFDRs of case '{case_id}' by the code).\n"
-        f"  If the user asks for a *specific* UFDR (like ID '{ufdr_id}'), include a filter for it (e.g., `ufdr_id = {ufdr_id}`).\n"
-        if ufdr_id and ufdr_id not in ["None", "null"]
-        else
-        f"- Tables with ufdr_id: {tables_ufdr_str}\n"
-        f"  (Note: All queries to these tables are *guaranteed* to be restricted to UFDRs of case '{case_id}' by the code).\n"
-        f"  Do NOT add a ufdr_id filter unless the user explicitly mentions a UFDR.\n"
-    )
+    if ufdr_id:
+        ufdr_rule = (
+            f"- Tables with ufdr_id: {tables_ufdr_str}\n"
+            f"  If user mentions a specific UFDR ({ufdr_id}), include ufdr_id = {ufdr_id}.\n"
+            f"  Otherwise restrict to UFDRs belonging to case {case_id}."
+        )
+    else:
+        ufdr_rule = (
+            f"- Tables with ufdr_id: {tables_ufdr_str}\n"
+            f"  Always restrict to UFDRs belonging to case {case_id}."
+        )
 
-    prompt = f"""
-You are a PostgreSQL SQL generator. Output ONLY valid SQL (no markdown, no explanation, no comments).
+    return f"""
+You are a PostgreSQL SQL generator. Output ONLY valid SQL (no markdown, no comments).
 
-Database schema:
+Schema:
 {schema_text}
 
-FILTER RULES:
-- Tables with case_id: {tables_case_str}
-  Always restrict results to case_id = '{case_id}'.
+CRITICAL RULES:
+1. Generate VALID PostgreSQL syntax ONLY
+2. ⚠️ DO NOT add case_id filters - the system will automatically add: WHERE case_id = '{case_id}'
+3. ⚠️ DO NOT add ufdr_id filters - the system will automatically restrict to UFDRs in this case
+4. Use proper table aliases (e.g., 'cm' for chat_messages, 'uf' for ufdr_files)
+5. NEVER use SQL keywords (ON, INNER, LEFT, RIGHT, WHERE, etc.) as aliases
+6. If joining tables, use SHORT aliases (1-3 chars): users AS u, orders AS o
+7. Only use existing table/column names from the schema above
+8. Block DROP/DELETE/TRUNCATE/ALTER/UPDATE/INSERT/CREATE operations
+9. Output must end with a semicolon
 
-{ufdr_filter_rule}
+Example of GOOD SQL (notice NO case_id or ufdr_id filters - system adds them):
+SELECT cm.sender, cm.receiver, COUNT(*) AS message_count
+FROM chat_messages cm
+INNER JOIN ufdr_files uf ON cm.ufdr_id = uf.id
+GROUP BY cm.sender, cm.receiver
+ORDER BY message_count DESC;
 
-Rules:
-- If WHERE exists → append filters using AND.
-- If no WHERE → create WHERE with filters.
-- Only add filters to tables that actually have those columns.
-- Do NOT generate DROP/DELETE/TRUNCATE/ALTER/UPDATE/INSERT/CREATE.
-- Do NOT hallucinate table/column names.
-- Output only pure SQL terminated with a single semicolon (;).
+Example of BAD SQL (DO NOT generate):
+- Adding case_id/ufdr_id filters yourself: WHERE case_id = '...'  ❌
+- Using keywords as aliases: FROM table ON, FROM table INNER  ❌
+- Missing proper JOIN syntax  ❌
+- Using undefined columns  ❌
+
+SECURITY (handled by system automatically):
+- Tables with case_id column: {tables_case_str}
+  → System adds: WHERE {'{table}'}.case_id = '{case_id}'
+  
+- Tables with ufdr_id column: {tables_ufdr_str}
+  → System adds: WHERE {'{table}'}.ufdr_id IN (only UFDRs for case {case_id})
+
+Your job: Generate clean SQL without security filters. System will add them.
 """
-    return prompt
 
+# --------------------------------------------------------------------
+# GEMINI CALL (only when absolutely necessary)
+# --------------------------------------------------------------------
 
 def ask_gemini_raw(question: str, prompt: str) -> str:
-    """
-    Synchronous Gemini call. Keep this minimal and clean.
-    We will run this in a ThreadPoolExecutor to avoid blocking.
-    """
-    model = genai.GenerativeModel(GEMINI_MODEL)
+    try:
+        full_content = f"{prompt}\n\nUser question:\n{question}"
 
-    resp = model.generate_content([prompt, question])
-    sql = getattr(resp, "text", "") or ""
-    # Clean code blocks/artifacts
-    sql = sql.replace("```sql", "").replace("```", "").replace("`", "").strip()
-    return sql
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=full_content
+        )
+
+        sql = (response.text or "").strip()
+        sql = sql.replace("```sql", "").replace("```", "").replace("`", "")
+        return sql.strip()
+
+    except Exception as e:
+        logger.error(f"[Gemini] Error in ask_gemini_raw: {e}")
+        return ""
 
 
 def ask_gemini(question: str, prompt: str, timeout: int = LLM_TIMEOUT) -> str:
     """
-    Run Gemini in executor with a timeout and minimal retry/backoff.
+    Calls ask_gemini_raw a single time without retries.
+    Timeout enforced via ThreadPoolExecutor.
     """
-    # simple retry policy
-    attempts = 2
-    delay = 0.8
-    for attempt in range(attempts):
+    try:
         future = executor.submit(ask_gemini_raw, question, prompt)
-        try:
-            sql = future.result(timeout=timeout)
+        sql = future.result(timeout=timeout)
+
+        if sql:
             return sql
-        except FutureTimeoutError:
-            future.cancel()
-            logger.warning("Gemini timed out on attempt %d", attempt + 1)
-        except Exception as e:
-            logger.exception("Gemini call failed: %s (attempt %d)", e, attempt + 1)
 
-        time.sleep(delay * (attempt + 1))
+        logger.error("Gemini returned empty or invalid SQL on single attempt.")
 
-    raise RuntimeError("Gemini generation failed after retries")
+    except FutureTimeoutError:
+        future.cancel()
+        logger.error(f"[Gemini] Timeout: The single API attempt exceeded {timeout} seconds.")
+    except Exception as e:
+        logger.error(f"[Gemini] Exception on single attempt: {e}")
 
+    raise RuntimeError("Gemini failed on single attempt. Check quota or prompt.")
 
-# ------------------------
-# SQL safety
-# ------------------------
+# --------------------------------------------------------------------
+# SQL SAFETY
+# --------------------------------------------------------------------
+
 def is_sql_safe(sql: str) -> bool:
-    forbidden = [
-        r"\bdelete\b",
-        r"\bdrop\b",
-        r"\btruncate\b",
-        r"\balter\b",
-        r"\bupdate\b",
-        r"\binsert\b",
-        r"\bcreate\b",
-    ]
-    check = sql.lower()
-    return not any(re.search(pat, check) for pat in forbidden)
+    bad = ["delete", "drop", "truncate", "alter", "update", "insert", "create"]
+    s = sql.lower()
+    return not any(b in s for b in bad)
 
-def sanitize_input(value: Optional[str], is_id: bool = False) -> Optional[str]:
-    """Basic sanitization to prevent injection from user-provided IDs/values."""
-    if value is None:
+
+def sanitize_input(val: Optional[str], is_id: bool = False) -> Optional[str]:
+    if val is None:
         return None
-    value = str(value).strip()
-    if is_id:
-        # For IDs, only allow letters, numbers, and hyphens/underscores
-        if re.match(r"^[a-zA-Z0-9_-]+$", value):
-            return value
-        logger.warning("Input failed ID sanitization: %s", value)
-        raise ValueError("Invalid ID format provided.")
-    return value
+    val = str(val).strip()
+    if is_id and not re.match(r"^[a-zA-Z0-9_-]+$", val):
+        raise ValueError("Invalid ID format")
+    return val
 
-# ------------------------
-# Filter insertion helpers
-# ------------------------
-_order_pattern = re.compile(r"(?i)\b(order\s+by|group\s+by|limit)\b")
+# --------------------------------------------------------------------
+# FILTER ALIASING HELPERS (FIXED)
+# --------------------------------------------------------------------
 
-def insert_condition(sql: str, condition: str) -> str:
-    sql = sql.strip()
-    # 1. Look for existing WHERE clause
-    if re.search(r"(?i)\bwhere\b", sql):
-        # Insert 'AND condition' before ORDER/GROUP/LIMIT if present
-        # If ORDER/GROUP/LIMIT not present, it will append at the end (which is correct)
-        def replace_func(match):
-            # This handles the case where ORDER/GROUP/LIMIT is found
-            return f" AND {condition} {match.group(1)}"
-            
-        new_sql = _order_pattern.sub(replace_func, sql, count=1)
+# SQL reserved words that should NEVER be treated as aliases
+SQL_RESERVED_WORDS = {
+    'select', 'from', 'where', 'join', 'inner', 'left', 'right', 'outer', 'full',
+    'on', 'and', 'or', 'not', 'in', 'exists', 'between', 'like', 'is', 'null',
+    'as', 'by', 'group', 'order', 'having', 'limit', 'offset', 'union', 'intersect',
+    'except', 'case', 'when', 'then', 'else', 'end', 'distinct', 'all', 'any',
+    'some', 'using', 'natural', 'cross', 'values', 'set', 'into', 'table'
+}
+
+def get_alias_map(sql: str) -> Dict[str, str]:
+    """
+    Detect table aliases with proper validation.
+    CRITICAL: Excludes SQL reserved words from being treated as aliases.
+    """
+    alias_map = {}
+    
+    # Pattern to match: FROM/JOIN table_name [AS] alias
+    pattern = re.compile(
+        r"(?:FROM|JOIN)\s+"                          # FROM or JOIN keyword
+        r"(?:public\.)?(?P<table>\w+)"              # Optional schema + table name
+        r"(?:\s+AS\s+(?P<alias1>\w+)"               # Explicit AS alias
+        r"|\s+(?P<alias2>\w+)(?=\s*(?:ON|WHERE|JOIN|INNER|LEFT|RIGHT|OUTER|,|;|\)|$)))",  # Implicit alias (followed by ON/WHERE/etc)
+        re.IGNORECASE | re.MULTILINE
+    )
+    
+    for m in pattern.finditer(sql):
+        table = m.group("table").lower()
+        alias = (m.group("alias1") or m.group("alias2") or "").lower().strip()
         
-        # If no ORDER/GROUP/LIMIT was found, the condition must be appended
-        if new_sql == sql:
-            # We need to find the *last* WHERE and ensure we append correctly.
-            # However, for simplicity and assuming LLM output is mostly single statement:
-            # The LLM is instructed to use `AND` if WHERE exists. The safest way is to
-            # try to insert it before the semicolon or end of string.
-            if sql.endswith(";"):
-                return sql[:-1].rstrip() + f" AND {condition};"
-            return sql + f" AND {condition}"
-        return new_sql
+        # Validation checks
+        if alias and alias != table:
+            # CRITICAL: Don't treat SQL keywords as aliases
+            if alias not in SQL_RESERVED_WORDS:
+                alias_map[table] = alias
+    
+    return alias_map
+
+
+def prefix_for_table(sql: str, table: str) -> str:
+    """
+    Return alias if table is aliased, otherwise table name.
+    Safe against SQL keyword confusion.
+    """
+    alias_map = get_alias_map(sql)
+    table_lower = table.lower()
+    
+    if table_lower in alias_map:
+        alias = alias_map[table_lower]
+        # Double-check alias isn't a reserved word
+        if alias not in SQL_RESERVED_WORDS:
+            return alias
+    
+    return table
+
+# --------------------------------------------------------------------
+# FILTER INSERTION (ROBUST VERSION)
+# --------------------------------------------------------------------
+
+order_pattern = re.compile(r"(?i)(\s+ORDER\s+BY|\s+GROUP\s+BY|\s+HAVING|\s+LIMIT)\b")
+
+def insert_condition(sql: str, cond: str) -> str:
+    """
+    Insert WHERE condition into SQL safely.
+    Handles: WHERE clause, ORDER BY, GROUP BY, HAVING, LIMIT
+    """
+    sql = sql.strip().rstrip(";")
+    
+    # Clean the condition: remove any erroneous prefixes
+    cond = cond.strip()
+    cond = re.sub(r"(?i)^where\s+", "", cond)  # Remove leading WHERE
+    cond = re.sub(r"(?i)\bwhere\.", "", cond)   # Remove "where." prefix
+    
+    # Validate condition doesn't contain SQL keywords as table prefixes
+    # This catches cases like "on.case_id" or "inner.ufdr_id"
+    for keyword in SQL_RESERVED_WORDS:
+        # Replace "keyword.column" with just "column" (it's likely a mistake)
+        cond = re.sub(rf"\b{keyword}\.\w+", lambda m: m.group(0).split('.')[-1], cond, flags=re.IGNORECASE)
+    
+    # Find where to insert (before ORDER BY, GROUP BY, HAVING, LIMIT)
+    m = order_pattern.search(sql)
+    if m:
+        idx = m.start()
+        prefix = sql[:idx].rstrip()
+        suffix = sql[idx:]
     else:
-        # No WHERE clause. Insert 'WHERE condition' before ORDER/GROUP/LIMIT
-        def replace_func(match):
-            return f" WHERE {condition} {match.group(1)}"
+        prefix = sql
+        suffix = ""
+    
+    # Check if WHERE already exists in the prefix
+    if re.search(r"(?i)\bwhere\b", prefix):
+        # Append with AND
+        prefix += f" AND {cond}"
+    else:
+        # Create new WHERE clause
+        prefix += f" WHERE {cond}"
+    
+    return prefix + suffix + ";"
+
+# --------------------------------------------------------------------
+# TABLE PRESENCE CHECK (IMPROVED)
+# --------------------------------------------------------------------
+
+def table_in_query(sql: str, table: str) -> bool:
+    """
+    Returns True ONLY if the table is present in the TOP-LEVEL FROM/JOIN,
+    not inside nested subqueries.
+    """
+    table = table.lower()
+    
+    # Extract only the top-level SQL BEFORE any parentheses "("
+    # This prevents matching tables inside subqueries.
+    top_level_sql = []
+    depth = 0
+    for ch in sql:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        else:
+            if depth == 0:
+                top_level_sql.append(ch)
+    
+    top_level_sql = "".join(top_level_sql).lower()
+    
+    # Now match only top-level FROM/JOIN tables
+    # Must be followed by space, alias, ON, WHERE, or another clause
+    pattern = re.compile(
+        rf"\b(from|join)\s+(public\.)?{re.escape(table)}\b"
+        rf"(?=\s+(?:as\s+\w+|\w+\s+on|on|where|inner|left|right|,|;|$))",
+        re.IGNORECASE
+    )
+    
+    return bool(pattern.search(top_level_sql))
+
+# --------------------------------------------------------------------
+# FILTER APPLICATION (COMPLETELY REWRITTEN FOR SAFETY)
+# --------------------------------------------------------------------
+
+def verify_ufdr_security(sql: str, tables_ufdr: List[str], case_id: str) -> bool:
+    """
+    Verify that all UFDR-related tables have proper security filters.
+    Returns True if secure, False if vulnerable.
+    """
+    sql_lower = sql.lower()
+    
+    for table in tables_ufdr:
+        if table_in_query(sql, table):
+            # Check if this table has ufdr_id filter
+            has_filter = (
+                f"{table}.ufdr_id in" in sql_lower or 
+                f"{table}.ufdr_id =" in sql_lower or
+                any(f"{alias}.ufdr_id in" in sql_lower or f"{alias}.ufdr_id =" in sql_lower 
+                    for alias in ['cm', 'uf', 'u', 'f', 't', 't1', 't2'])
+            )
             
-        new_sql = _order_pattern.sub(replace_func, sql, count=1)
-        
-        # If no ORDER/GROUP/LIMIT was found, append WHERE to the end
-        if new_sql == sql:
-            if sql.endswith(";"):
-                return sql[:-1].rstrip() + f" WHERE {condition};"
-            return sql + f" WHERE {condition}"
-        return new_sql
+            if not has_filter:
+                logger.error(f"SECURITY VIOLATION: Table {table} in query without ufdr_id filter!")
+                return False
+    
+    return True
 
 
 def apply_filters(
@@ -281,143 +525,141 @@ def apply_filters(
     ufdr_id: Optional[str],
     tables_case: List[str],
     tables_ufdr: List[str],
-    allowed_ufdr_ids: List[int], # List of UFDR IDs associated with the case
+    allowed_ufdr_ids: List[int],
 ) -> str:
+    """
+    Apply security filters to SQL query.
+    CRITICAL: Safely handles aliases and prevents SQL keyword confusion.
+    """
+    
     sql = sql.strip().rstrip(";")
-    sql_lower = sql.lower()
-
-    # Apply case_id filters (case_id is sanitized alphanumeric)
+    
+    # Get alias map ONCE to avoid repeated parsing
+    alias_map = get_alias_map(sql)
+    
+    # Debug log
+    if alias_map:
+        logger.info(f"Detected aliases: {alias_map}")
+    
+    # STEP 1: CASE FILTER (always required for tables with case_id)
     for table in tables_case:
-        # Simple check for table presence in the query
-        if f"from {table}" in sql_lower or f"join {table}" in sql_lower:
-            # Note: case_id is enclosed in quotes as it's typically a string/text/UUID in the DB
-            condition = f"{table}.case_id = '{case_id}'"
+        if table_in_query(sql, table):
+            # Get proper prefix (alias or table name)
+            table_lower = table.lower()
+            if table_lower in alias_map:
+                prefix = alias_map[table_lower]
+                # Safety check: ensure prefix isn't a reserved word
+                if prefix in SQL_RESERVED_WORDS:
+                    prefix = table
+                    logger.warning(f"Alias '{alias_map[table_lower]}' is SQL keyword, using table name")
+            else:
+                prefix = table
+            
+            condition = f"{prefix}.case_id = '{case_id}'"
             sql = insert_condition(sql, condition)
-            sql_lower = sql.lower() # Re-evaluate for next filter
-
-    # ------------------------------------
-    # ALWAYS restrict to UFDRs of this case (Security Filter)
-    # ------------------------------------
+            logger.info(f"Applied case filter to {table}: {condition}")
+    
+    # STEP 2: UFDR SECURITY FILTER (restrict to UFDRs under this case)
+    # CRITICAL: This ensures queries only access UFDRs belonging to the current case
     if allowed_ufdr_ids:
-        # Create the 'IN (list of IDs)' string
         allowed_str = ",".join(str(x) for x in allowed_ufdr_ids)
-
+        logger.info(f"Allowed UFDR IDs for case {case_id}: {allowed_str}")
+        
         for table in tables_ufdr:
-            if f"from {table}" in sql_lower or f"join {table}" in sql_lower:
-                condition = f"{table}.ufdr_id IN ({allowed_str})"
+            if table_in_query(sql, table):
+                # Get proper prefix (alias or table name)
+                table_lower = table.lower()
+                if table_lower in alias_map:
+                    prefix = alias_map[table_lower]
+                    # Safety check: ensure prefix isn't a reserved word
+                    if prefix in SQL_RESERVED_WORDS:
+                        prefix = table
+                        logger.warning(f"Alias '{alias_map[table_lower]}' is SQL keyword, using table name")
+                else:
+                    prefix = table
+                
+                condition = f"{prefix}.ufdr_id IN ({allowed_str})"
                 sql = insert_condition(sql, condition)
-                sql_lower = sql.lower()
-
-    # Apply the single, user-requested ufdr_id filter (Refinement Filter)
+                logger.info(f"Applied UFDR security filter to {table}: {condition}")
+    else:
+        # NO UFDRs for this case - block queries on ufdr-related tables
+        logger.warning(f"No UFDRs found for case {case_id}")
+        for table in tables_ufdr:
+            if table_in_query(sql, table):
+                logger.error(f"Query blocked: No UFDRs available for case {case_id}")
+                raise RuntimeError(f"No UFDR files found for case {case_id}. Cannot execute query.")
+    
+    # STEP 3: USER REQUESTED SPECIFIC UFDR (optional refinement)
     if ufdr_id is not None:
         try:
-            ufdr_numeric = int(ufdr_id)
+            ufid = int(ufdr_id)
         except ValueError:
-            ufdr_numeric = None
+            ufid = None
+        
+        if ufid is not None and ufid in allowed_ufdr_ids:
+            for table in tables_ufdr:
+                if table_in_query(sql, table):
+                    # Get proper prefix (alias or table name)
+                    table_lower = table.lower()
+                    if table_lower in alias_map:
+                        prefix = alias_map[table_lower]
+                        # Safety check: ensure prefix isn't a reserved word
+                        if prefix in SQL_RESERVED_WORDS:
+                            prefix = table
+                            logger.warning(f"Alias '{alias_map[table_lower]}' is SQL keyword, using table name")
+                    else:
+                        prefix = table
+                    
+                    condition = f"{prefix}.ufdr_id = {ufid}"
+                    sql = insert_condition(sql, condition)
+                    logger.info(f"Applied specific UFDR filter to {table}: {condition}")
+    
+    # Clean up any double semicolons
+    sql = sql.rstrip(";") + ";"
+    
+    # FINAL SECURITY CHECK: Verify all UFDR tables are properly filtered
+    if not verify_ufdr_security(sql, tables_ufdr, case_id):
+        raise RuntimeError("Security validation failed: UFDR tables not properly filtered")
+    
+    return sql
 
-        if ufdr_numeric is not None:
-            # Only apply this explicit filter if the UFDR is part of the allowed case set
-            if ufdr_numeric in allowed_ufdr_ids:
-                for table in tables_ufdr:
-                    if f"from {table}" in sql_lower or f"join {table}" in sql_lower:
-                        # This filter refines the results further based on user intent
-                        # Note: ufdr_id is assumed to be an integer column
-                        condition = f"{table}.ufdr_id = {ufdr_numeric}"
-                        sql = insert_condition(sql, condition)
-                        sql_lower = sql.lower()
-            else:
-                logger.warning(f"User requested ufdr_id {ufdr_numeric} which is not in case {case_id}.")
-                # You might choose to raise an error here or return an empty result SQL (e.g., SELECT 1 WHERE 0=1)
-                # For now, we just skip applying the user-requested filter.
+# --------------------------------------------------------------------
+# SQL EXECUTION
+# --------------------------------------------------------------------
 
-    return sql + ";"
+def _execute_sql_blocking(sql: str, limit: int) -> Dict[str, Any]:
+    with engine.connect() as conn:
+        result: Result = conn.execute(text(sql))
 
+        if not result.returns_rows:
+            return {"columns": ["message"], "rows": [f"Rows affected: {result.rowcount}"]}
 
-# ------------------------
-# SQL execution (threaded)
-# ------------------------
+        cols = list(result.keys())
+        rows = result.fetchmany(limit + 1)
+        truncated = len(rows) > limit
+        rows = rows[:limit]
 
-def _execute_sql_blocking(sql: str, row_limit: int = MAX_ROWS_RETURN) -> Dict[str, Any]:
-    """
-    Blocking SQL execution function run in a worker thread.
-    Handles data type serialization.
-    """
-    if not isinstance(sql, str):
-        # This should theoretically not happen due to prior checks
-        raise TypeError("SQL must be a raw string.")
-
-    try:
-        with engine.connect() as conn:
-            # We explicitly execute SQL with a timeout using a prepared text object
-            # Note: For execution timeout, you'd typically set the PostgreSQL
-            # statement_timeout in the connection string or session start.
-            result: Result = conn.execute(text(sql))
-            
-            # Check for non-select queries (e.g. UPDATE/DELETE if safety failed)
-            if not result.returns_rows:
-                 # This handles non-SELECT statements by returning the count, e.g., for COMMIT/ROLLBACK
-                 return {
-                    "columns": ["message"],
-                    "rows": [f"Command executed, rows affected: {result.rowcount}"],
-                    "truncated": False,
-                 }
-
-            cols = list(result.keys())
-
-            rows = result.fetchmany(row_limit + 1)
-            truncated = len(rows) > row_limit
-            if truncated:
-                rows = rows[:row_limit]
-
-            output = []
-
-            for row in rows:
-                row_dict = {}
-
-                for col, val in zip(cols, row):
-
-                    # Handle complex types first (list, dict/jsonb, byte)
-                    if isinstance(val, (list, dict)):
-                        row_dict[col] = val
-                        continue
-
-                    if isinstance(val, (bytes, bytearray)):
-                        row_dict[col] = val.decode(errors="ignore")
-                        continue
-
-                    # Handle None/NaN
-                    if val is None:
-                        row_dict[col] = None
-                        continue
-
+        output = []
+        for r in rows:
+            row = []
+            for v in r:
+                if isinstance(v, (list, dict)):
+                    row.append(v)
+                elif isinstance(v, (bytes, bytearray)):
+                    row.append(v.decode(errors="ignore"))
+                elif v is None:
+                    row.append(None)
+                else:
                     try:
-                        # Check for Pandas-detectable NaN values
-                        if pd.isna(val):
-                            row_dict[col] = None
+                        if pd.isna(v):
+                            row.append(None)
                             continue
-                    except TypeError:
-                        # Ignore TypeError if pd.isna fails on certain object types
+                    except Exception:
                         pass
+                    row.append(v)
+            output.append(dict(zip(cols, row)))
 
-                    # Handle basic types
-                    if isinstance(val, (int, float, bool, str)):
-                        row_dict[col] = val
-                        continue
-
-                    # Fallback for dates/other types (convert to string)
-                    row_dict[col] = str(val)
-
-                output.append(row_dict)
-
-            return {
-                "columns": cols,
-                "rows": output,
-                "truncated": truncated,
-            }
-
-    except SQLAlchemyError:
-        logger.exception("SQL execution error for SQL: %s", sql)
-        raise
+        return {"columns": cols, "rows": output, "truncated": truncated}
 
 
 def run_sql_and_serialize(sql: str, timeout: int = SQL_EXEC_TIMEOUT) -> Dict[str, Any]:
@@ -426,99 +668,179 @@ def run_sql_and_serialize(sql: str, timeout: int = SQL_EXEC_TIMEOUT) -> Dict[str
         return future.result(timeout=timeout)
     except FutureTimeoutError:
         future.cancel()
-        logger.warning("SQL execution timed out")
         raise RuntimeError("SQL execution timed out")
-    except Exception as e:
-        logger.exception("SQL execution error: %s", e)
-        raise
 
+# --------------------------------------------------------------------
+# MAIN PIPELINE (HEAVILY OPTIMIZED)
+# --------------------------------------------------------------------
 
-# ------------------------
-# Main pipeline
-# ------------------------
-def generate_and_run(question: str, case_id: str, ufdr_id: Optional[str] = None) -> Dict[str, Any]:
+def generate_and_run(question: str, case_id: str, ufdr_id: Optional[str] = None):
     """
-    Full synchronous pipeline.
+    Main pipeline - OPTIMIZED to minimize Gemini API calls.
+    
+    Gemini is called ONLY when:
+    - Query is NOT already SQL
+    - Query is NOT column-only
+    - Query is NOT too short/vague
+    - Query is meaningful natural language
     """
-    # 0. Input Sanitization
+
+    # -------------------------
+    # Input validation
+    # -------------------------
+    question_clean = (question or "").strip()
+    
     try:
-        case_id_safe = sanitize_input(case_id, is_id=True)
-        ufdr_id_safe = sanitize_input(ufdr_id, is_id=True) if ufdr_id else None
+        case_id = sanitize_input(case_id, is_id=True)
+        ufdr_id = sanitize_input(ufdr_id, is_id=True) if ufdr_id else None
     except ValueError as e:
-        logger.error(f"Input validation failed: {e}")
-        raise
+        logger.error(f"Input validation error: {e}")
+        return {
+            "sql_raw": "",
+            "sql_final": "",
+            "result": {
+                "columns": ["error"],
+                "rows": [f"Invalid input: {e}"]
+            },
+        }
 
-    # 1. Schema Introspection
+    # -------------------------
+    # Load schema
+    # -------------------------
     schema_text, schema_df = load_schema(engine)
     tables_case = get_tables_with_column(schema_df, "case_id")
     tables_ufdr = get_tables_with_column(schema_df, "ufdr_id")
+    allowed = get_ufdr_ids_for_case(case_id)
+    
+    # Log security context
+    logger.info(f"Security context - Case: {case_id}, UFDRs: {allowed}")
+    logger.info(f"Tables with case_id: {tables_case}")
+    logger.info(f"Tables with ufdr_id: {tables_ufdr}")
 
-    # 2. Get all allowed UFDR IDs for the case (Security context)
-    allowed_ufdr_ids = get_ufdr_ids_for_case(case_id_safe)
-
-    if not allowed_ufdr_ids and tables_ufdr:
-        logger.warning(f"Case {case_id_safe} has no associated UFDR files, but query targets UFDR tables.")
-        # If no UFDRs exist, any query involving UFDR tables will return nothing.
-
-    # 3. Prompt + LLM Generation
-    prompt = build_prompt(schema_text, tables_case, tables_ufdr, case_id_safe, ufdr_id_safe)
-    sql_raw = ask_gemini(question, prompt, timeout=LLM_TIMEOUT)
-
-    # 4. Filter Insertion & Safety Check
-    # Pass the required filters, including the critical allowed_ufdr_ids list
-    sql_final = apply_filters(sql_raw, case_id_safe, ufdr_id_safe, tables_case, tables_ufdr, allowed_ufdr_ids)
-
-    if not is_sql_safe(sql_final):
-        logger.warning("Blocked unsafe SQL: %s", sql_final)
-        raise ValueError("Unsafe SQL detected (destructive statements blocked)")
-
-    # 5. Execute & Serialize
-    result = run_sql_and_serialize(sql_final, timeout=SQL_EXEC_TIMEOUT)
-
-    return {
-        "sql_raw": sql_raw,
-        "sql_final": sql_final,
-        "result": {
-            "columns": result["columns"],
-            "rows": result["rows"],
-            "truncated": result.get("truncated", False),
-        },
-    }
-
-
-# ------------------------
-# Utility: get ufdr files for a case (fast)
-# ------------------------
-def get_ufdr_files_for_case(case_id: str) -> List[Dict[str, Any]]:
-    # 0. Input Sanitization
-    try:
-        case_id_safe = sanitize_input(case_id, is_id=True)
-    except ValueError:
-        return []
+    # -------------------------
+    # CRITICAL: Check if we should skip Gemini
+    # -------------------------
+    should_skip, skip_reason = should_skip_gemini(question_clean, schema_df)
+    
+    if should_skip:
+        logger.info(f"🚫 Skipping Gemini: {skip_reason}")
         
-    sql = """
-    SELECT id, case_id, filename
-    FROM ufdr_files
-    WHERE case_id = :case_id
-    ORDER BY id;
-    """
-    with engine.connect() as conn:
-        r = conn.execute(text(sql), {"case_id": case_id_safe})
-        rows = r.fetchall()
+        # Handle different skip reasons
+        if skip_reason in ["Empty query", "Query too short (< 3 chars)", "Single word query", "Query too vague"]:
+            return {
+                "sql_raw": "",
+                "sql_final": "",
+                "result": {
+                    "columns": ["error"],
+                    "rows": [f"Invalid query: {skip_reason}. Please provide a more detailed question."]
+                },
+            }
+        
+        # Direct SQL or column-only: use as-is
+        sql_raw = question_clean
+        
+        # If column-only, convert to SELECT statement
+        if skip_reason == "Column-only query":
+            # Guess the most likely table (first table with these columns)
+            columns = set(re.split(r'[,\s]+', question_clean.lower()))
+            columns = columns - {"", "select", "from", "where"}
+            
+            # Find table with most matching columns
+            best_table = None
+            max_matches = 0
+            for table in schema_df["table_name"].unique():
+                table_cols = set(schema_df[schema_df["table_name"] == table]["column_name"].str.lower())
+                matches = len(columns & table_cols)
+                if matches > max_matches:
+                    max_matches = matches
+                    best_table = table
+            
+            if best_table:
+                sql_raw = f"SELECT {question_clean} FROM {best_table}"
+                logger.info(f"Converted column-only to: {sql_raw}")
+    
+    else:
+        # -------------------------
+        # Call Gemini (only if necessary)
+        # -------------------------
+        logger.info("✅ Calling Gemini: Natural language query detected")
+        
+        prompt = build_prompt(schema_text, tables_case, tables_ufdr, case_id, ufdr_id)
+        
+        try:
+            sql_raw = ask_gemini(question_clean, prompt, timeout=LLM_TIMEOUT)
+        except Exception as e:
+            logger.error(f"Gemini error: {e}")
+            return {
+                "sql_raw": "",
+                "sql_final": "",
+                "result": {
+                    "columns": ["error"],
+                    "rows": [f"AI generation failed: {str(e)}"]
+                },
+            }
 
-    out = []
-    for row in rows:
-        out.append({"id": row[0], "case_id": row[1], "filename": row[2]})
-    return out
+    # -------------------------
+    # SQL Safety
+    # -------------------------
+    if not is_sql_safe(sql_raw):
+        logger.warning(f"Blocked unsafe SQL: {sql_raw}")
+        return {
+            "sql_raw": sql_raw,
+            "sql_final": sql_raw,
+            "result": {
+                "columns": ["message"],
+                "rows": ["Query blocked: Unsafe SQL operation."]
+            },
+        }
 
+    # -------------------------
+    # Apply security filters
+    # -------------------------
+    try:
+        sql_filtered = apply_filters(sql_raw, case_id, ufdr_id, tables_case, tables_ufdr, allowed)
+        logger.info(f"FINAL SQL → {sql_filtered}")
+    except RuntimeError as e:
+        logger.error(f"Filter application error: {e}")
+        return {
+            "sql_raw": sql_raw,
+            "sql_final": "",
+            "result": {
+                "columns": ["error"],
+                "rows": [str(e)]
+            },
+        }
 
-# ------------------------
-# Recommended DB index helper (run in pgAdmin)
-# ------------------------
-def recommended_indexes_sql() -> List[str]:
-    return [
-        "CREATE INDEX IF NOT EXISTS idx_call_logs_case ON call_logs(case_id);",
-        "CREATE INDEX IF NOT EXISTS idx_call_logs_ufdr ON call_logs(ufdr_id);",
-        "CREATE INDEX IF NOT EXISTS idx_messages_case ON messages(case_id);",
-        "CREATE INDEX IF NOT EXISTS idx_messages_ufdr ON messages(ufdr_id);",
-    ]
+    # -------------------------
+    # Execute SQL
+    # -------------------------
+    try:
+        result = run_sql_and_serialize(sql_filtered, timeout=SQL_EXEC_TIMEOUT)
+
+        return {
+            "sql_raw": sql_raw,
+            "sql_final": sql_filtered,
+            "result": result
+        }
+
+    except RuntimeError as e:
+        logger.error(f"SQL Execution Error: {e}")
+        return {
+            "sql_raw": sql_raw,
+            "sql_final": sql_filtered,
+            "result": {"columns": ["error"], "rows": [str(e)]}
+        }
+    except SQLAlchemyError as e:
+        logger.error(f"Database error: {e}")
+        return {
+            "sql_raw": sql_raw,
+            "sql_final": sql_filtered,
+            "result": {"columns": ["error"], "rows": [str(e)]}
+        }
+    except Exception as e:
+        logger.error(f"Unexpected error: {e}")
+        return {
+            "sql_raw": sql_raw,
+            "sql_final": sql_filtered,
+            "result": {"columns": ["error"], "rows": [str(e)]}
+        }
