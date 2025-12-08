@@ -7,85 +7,72 @@ from app.services.ingestion.metadata_extractor import normalize_timestamp
 
 def parse_chats_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
 
-    # Try decryption first
+    # Try JSON decrypt
     try:
         decrypted = decrypt_bytes(file_bytes)
-        raw = json.loads(decrypted.decode())
+        json_text = decrypted.decode("utf-8", errors="ignore")
+        payload = json.loads(json_text)
         is_binary = False
     except:
-        # If not JSON, store as raw binary
-        decrypted = file_bytes
-        raw = None
-        is_binary = True
-
-    if is_binary:
+        # Store raw if not JSON
         db.add(models.UFDRIntel(
             ufdr_id=ufdr_id,
-            intel_type="RAW_BINARY",
+            intel_type="RAW_BINARY_CHAT",
             intel_key=filename,
-            intel_value=base64.b64encode(decrypted).decode()
+            intel_value=base64.b64encode(file_bytes).decode()
         ))
         db.commit()
         return
 
-    # Messenger exports can be a single JSON object
-    if isinstance(raw, dict):
-        raw = [raw]
+    # Normalize threads
+    threads = payload if isinstance(payload, list) else [payload]
 
-    for thread in raw:
+    total_inserted = 0
 
-        # Messenger thread-level fields
-        platform = thread.get("source", "Messenger")
+    for thread in threads:
+
+        platform = thread.get("source") or "Messenger"
         participants = thread.get("participants", [])
 
-        # Build helper: user_id → name
-        participant_map = {p.get("id"): p.get("name") for p in participants}
+        # id → name map
+        name_map = {str(p.get("id")): p.get("name") for p in participants}
 
-        # MESSAGE LIST
+        # Messages list
         messages = thread.get("messages", [])
 
         for msg in messages:
 
-            sender_id = msg.get("sender_id")
-            sender_name = msg.get("sender_name") or participant_map.get(sender_id)
+            sender_id = str(msg.get("sender_id"))
+            sender_name = msg.get("sender_name") or name_map.get(sender_id, "Unknown")
 
             # Receiver = any participant except sender
             receiver_name = None
             for p in participants:
-                if p.get("id") != sender_id:
+                if str(p.get("id")) != sender_id:
                     receiver_name = p.get("name")
                     break
 
-            text = msg.get("body")
-
-            # Insert message record
             chat = models.ChatMessage(
                 ufdr_id=ufdr_id,
-                sender=sender_name,
-                receiver=receiver_name,
+                sender=str(sender_name),
+                receiver=str(receiver_name) if receiver_name else None,
                 timestamp=normalize_timestamp(msg.get("timestamp")),
-                text=text,
-                platform=platform
+                text=msg.get("body"),
+                platform=str(platform)
             )
 
             db.add(chat)
+            total_inserted += 1
 
-            # ============================
-            #   HANDLE ATTACHMENTS
-            # ============================
-            attachments = msg.get("attachments", [])
-            for att in attachments:
-
-                filename = att.get("filename") or "attachment"
-                url = att.get("url")
-                content_type = att.get("content_type")
-
+            # Attachments
+            for att in msg.get("attachments", []):
                 db.add(models.UFDRIntel(
                     ufdr_id=ufdr_id,
                     intel_type="CHAT_ATTACHMENT",
-                    intel_key=filename,
-                    intel_value=url or "",
-                    extra_info=content_type
+                    intel_key=att.get("filename") or "attachment",
+                    intel_value=att.get("url") or "",
+                    extra_info=att.get("content_type") or ""
                 ))
 
     db.commit()
+    print(f"[CHAT] inserted: {total_inserted}")

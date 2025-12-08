@@ -6,7 +6,7 @@ from app.services.crypto.aes_decryptor import decrypt_bytes
 
 def parse_contacts_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
 
-    # Try decrypt → JSON
+    # Try decryption first
     try:
         decrypted = decrypt_bytes(file_bytes)
         raw = json.loads(decrypted.decode())
@@ -16,7 +16,7 @@ def parse_contacts_json(db: Session, file_bytes: bytes, filename: str, user_id: 
         raw = None
         is_binary = True
 
-    # If not JSON, store the file raw
+    # If not JSON → store whole file as binary UFDRIntel
     if is_binary:
         db.add(models.UFDRIntel(
             ufdr_id=ufdr_id,
@@ -27,43 +27,75 @@ def parse_contacts_json(db: Session, file_bytes: bytes, filename: str, user_id: 
         db.commit()
         return
 
-    # Contacts JSON can be list or single object
+    # Normalize root: list or single object
     if isinstance(raw, dict):
         raw = [raw]
 
     for contact in raw:
 
-        name = contact.get("name")
+        name = contact.get("name") or "Unknown"
+
         entries = contact.get("entries", [])
 
         facebook_id = None
+        username = None
         profile_pictures = []
 
-        # Extract values
+        # Extract info from entries
         for e in entries:
-            category = e.get("category", "")
+            category = (e.get("category") or "").lower()
             value = e.get("value")
 
-            # Facebook ID
-            if "facebook id" in category.lower():
+            if not value:
+                continue
+
+            # --- Facebook ID ---
+            if "facebook id" in category:
                 facebook_id = value
 
-            # profile pictures
-            if "profile picture" in category.lower() and value:
+            # --- Username ---
+            if "username" in category:
+                username = value
+
+            # --- Profile picture URLs ---
+            if "profile picture" in category:
                 profile_pictures.append(value)
 
-        # Insert into Contact table
+        # ================
+        # Insert Contact
+        # ================
         saved_contact = models.Contact(
             ufdr_id=ufdr_id,
             name=name,
             phone=None,
-            email=None,
-            identifier=facebook_id   # OPTIONAL: Add this to your model
+            email=None
         )
         db.add(saved_contact)
-        db.flush()  # get contact ID
+        db.flush()  # Get ID
 
-        # Save profile pictures into UFDRIntel
+        # ======================================
+        # Save extra metadata into UFDRIntel
+        # ======================================
+
+        # Facebook ID
+        if facebook_id:
+            db.add(models.UFDRIntel(
+                ufdr_id=ufdr_id,
+                intel_type="CONTACT_FACEBOOK_ID",
+                intel_key=name,
+                intel_value=str(facebook_id)
+            ))
+
+        # Username
+        if username:
+            db.add(models.UFDRIntel(
+                ufdr_id=ufdr_id,
+                intel_type="CONTACT_USERNAME",
+                intel_key=name,
+                intel_value=str(username)
+            ))
+
+        # Profile pictures
         for pic in profile_pictures:
             db.add(models.UFDRIntel(
                 ufdr_id=ufdr_id,
@@ -73,3 +105,5 @@ def parse_contacts_json(db: Session, file_bytes: bytes, filename: str, user_id: 
             ))
 
     db.commit()
+
+    print(f"[CONTACTS] inserted: {len(raw)}")

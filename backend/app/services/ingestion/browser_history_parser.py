@@ -21,7 +21,9 @@ def parse_browser_history_json(
         print(f"[BROWSER] JSON decode failed: {e}")
         return
 
-    # JSON may be a dict with "data" OR a raw list
+    # JSON root can be:
+    # - list
+    # - dict with "data"
     if isinstance(payload, dict):
         rows = payload.get("data", [])
     elif isinstance(payload, list):
@@ -40,32 +42,57 @@ def parse_browser_history_json(
             skipped += 1
             continue
 
+        # ---------- URL ----------
         url = row.get("url") or row.get("URL")
-        if not url:
+        if not url or not isinstance(url, str) or url.strip() == "":
             skipped += 1
             continue
 
-        # Extract domain if not provided
-        domain = row.get("domain") or row.get("Domain")
-        if not domain:
+        # ---------- DOMAIN (must be ONLY hostname) ----------
+        domain_raw = row.get("domain") or row.get("Domain")
+        if domain_raw:
+            domain = domain_raw[:255]  # enforce limit
+        else:
             try:
-                domain = urlparse(url).netloc
+                parsed = urlparse(url)
+                domain = parsed.netloc[:255] if parsed.netloc else None
             except Exception:
                 domain = None
 
+        # ---------- TITLE ----------
         title = row.get("title") or row.get("Title")
-        browser = row.get("browser") or row.get("Browser") or row.get("source")
-        case_tag = row.get("case_tag") or row.get("CaseTag")
+        if not title or str(title).strip().lower() in ("null", ""):
+            title = None
 
-        # Optional fields
-        visit_time = (
-            normalize_timestamp(row.get("visit_time"))
-            if row.get("visit_time")
-            else None
+        # ---------- BROWSER ----------
+        browser = (
+            row.get("browser")
+            or row.get("Browser")
+            or row.get("source")
+            or "Unknown"
         )
 
-        visit_count = row.get("visit_count") or row.get("VisitCount")
+        # Clean browser length (avoid varchar overflow)
+        if browser:
+            browser = str(browser)[:100]
 
+        # ---------- VISIT TIME ----------
+        visit_time_raw = row.get("visit_time") or row.get("VisitTime")
+        visit_time = normalize_timestamp(visit_time_raw) if visit_time_raw else None
+
+        # ---------- VISIT COUNT ----------
+        visit_count_raw = row.get("visit_count") or row.get("VisitCount")
+        try:
+            visit_count = int(visit_count_raw) if visit_count_raw else None
+        except:
+            visit_count = None
+
+        # ---------- CASE TAG ----------
+        case_tag = row.get("case_tag") or row.get("CaseTag")
+        if case_tag:
+            case_tag = str(case_tag)[:100]
+
+        # ---------- INSERT ----------
         entry = models.BrowserHistory(
             ufdr_id=ufdr_id,
             url=url,
@@ -74,7 +101,7 @@ def parse_browser_history_json(
             browser=browser,
             case_tag=case_tag,
             visit_time=visit_time,
-            visit_count=visit_count
+            visit_count=visit_count,
         )
 
         db.add(entry)
