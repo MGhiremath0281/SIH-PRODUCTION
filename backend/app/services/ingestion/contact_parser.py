@@ -6,6 +6,7 @@ from app.services.crypto.aes_decryptor import decrypt_bytes
 
 def parse_contacts_json(db: Session, file_bytes: bytes, filename: str, user_id: int, ufdr_id: int):
 
+    # Try decrypt → JSON
     try:
         decrypted = decrypt_bytes(file_bytes)
         raw = json.loads(decrypted.decode())
@@ -15,6 +16,7 @@ def parse_contacts_json(db: Session, file_bytes: bytes, filename: str, user_id: 
         raw = None
         is_binary = True
 
+    # If not JSON, store the file raw
     if is_binary:
         db.add(models.UFDRIntel(
             ufdr_id=ufdr_id,
@@ -25,13 +27,49 @@ def parse_contacts_json(db: Session, file_bytes: bytes, filename: str, user_id: 
         db.commit()
         return
 
-    for row in raw:
-        data = row.get("data", {})
-        db.add(models.Contact(
+    # Contacts JSON can be list or single object
+    if isinstance(raw, dict):
+        raw = [raw]
+
+    for contact in raw:
+
+        name = contact.get("name")
+        entries = contact.get("entries", [])
+
+        facebook_id = None
+        profile_pictures = []
+
+        # Extract values
+        for e in entries:
+            category = e.get("category", "")
+            value = e.get("value")
+
+            # Facebook ID
+            if "facebook id" in category.lower():
+                facebook_id = value
+
+            # profile pictures
+            if "profile picture" in category.lower() and value:
+                profile_pictures.append(value)
+
+        # Insert into Contact table
+        saved_contact = models.Contact(
             ufdr_id=ufdr_id,
-            name=data.get("Name"),
-            phone=data.get("Phone"),
-            email=data.get("Email")
-        ))
+            name=name,
+            phone=None,
+            email=None,
+            identifier=facebook_id   # OPTIONAL: Add this to your model
+        )
+        db.add(saved_contact)
+        db.flush()  # get contact ID
+
+        # Save profile pictures into UFDRIntel
+        for pic in profile_pictures:
+            db.add(models.UFDRIntel(
+                ufdr_id=ufdr_id,
+                intel_type="CONTACT_PHOTO",
+                intel_key=name,
+                intel_value=pic
+            ))
 
     db.commit()

@@ -1,3 +1,5 @@
+# app/core/config.py
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,13 +11,15 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
 
     # --------------------------------------------------------
-    # DATABASE (HARDCODED)
+    # DATABASE
     # --------------------------------------------------------
+    # Using your provided connection string
     DATABASE_URL: str = "postgresql+psycopg2://postgres:Next%40123@localhost:5432/backup"
+
     # --------------------------------------------------------
-    # GOOGLE GEMINI API KEY (HARDCODED)
+    # GOOGLE GEMINI API KEY  (DIRECT, NO ENV)
     # --------------------------------------------------------
-    GOOGLE_API_KEY: str = "AIzaSyBXv_I890CXl78a-_h0cFo1NYMvyS3XeEc"
+    GOOGLE_API_KEY: str = "AIzaSyAREyVfLHC6q-qDHUrt0oqVG-VrPcSgFE4"
 
     # --------------------------------------------------------
     # JWT / AUTH CONFIG
@@ -39,14 +43,14 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
 
     # --------------------------------------------------------
-    # Pydantic Settings (ENV DISABLED)
+    # NO ENV FILES, NO AUTO-LOADING
     # --------------------------------------------------------
     model_config = SettingsConfigDict(
-        env_file=None,         
-        extra="ignore",        # Ignore any extra keys
-        case_sensitive=False
+        env_file=None,
+        case_sensitive=False,
+        extra="ignore"
     )
 
 
-# Global settings instance
+# GLOBAL SETTINGS INSTANCE
 settings = Settings()

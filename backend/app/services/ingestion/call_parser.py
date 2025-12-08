@@ -1,5 +1,6 @@
 import json
 from sqlalchemy.orm import Session
+from urllib.parse import urlparse
 
 from app.db import models
 from app.services.crypto.aes_decryptor import decrypt_bytes
@@ -33,66 +34,82 @@ def parse_calls_json(db: Session, file_bytes: bytes, filename: str, user_id: int
 
     for row in rows:
 
-        # UFDR XML export uses wrapper: {"source": ..., "data": {...}}
-        if isinstance(row, dict) and "data" in row and isinstance(row["data"], dict):
-            data = row["data"]
-        else:
-            data = row
-
+        # Flatten wrapped structure
+        data = row["data"] if isinstance(row, dict) and "data" in row else row
         if not isinstance(data, dict):
             continue
 
         # ===========================
-        # Field Extraction (Flexible)
+        #      EXTRACT FIELDS
         # ===========================
-        caller = (
-            data.get("CallerNumber")
-            or data.get("Caller")
-            or "Unknown"
-        )
 
-        callee = (
-            data.get("ReceiverNumber")
-            or data.get("Callee")
-            or "Unknown"
-        )
+        timestamp = data.get("timestamp")
+        source = data.get("source")  # Facebook Messenger
+        direction = data.get("direction")  # Incoming / Outgoing
+        duration_raw = data.get("duration")  # "00:01:17"
+        parties = data.get("parties", [])
 
-        call_type = (
-            data.get("CallType")
-            or data.get("Type")
-            or data.get("type")
-            or "Unknown"
-        )
-
-        timestamp = (
-            data.get("CallTimestamp")
-            or data.get("Timestamp")
-            or None
-        )
-
-        duration = (
-            data.get("CallDuration")
-            or data.get("Duration")
-            or 0
-        )
+        # Convert duration HH:MM:SS → seconds
+        duration_seconds = 0
+        if isinstance(duration_raw, str) and ":" in duration_raw:
+            try:
+                h, m, s = duration_raw.split(":")
+                duration_seconds = int(h) * 3600 + int(m) * 60 + int(float(s))
+            except:
+                duration_seconds = 0
 
         # ===========================
-        # Create CallLog entry
+        #   DETECT CALLER & CALLEE
         # ===========================
+
+        caller = "Unknown"
+        callee = "Unknown"
+
+        # Logic:
+        # Incoming  -> caller is "From", callee is "To"
+        # Outgoing  -> caller is "From" (owner), callee is "To"
+        from_party = None
+        to_party = None
+
+        for p in parties:
+            role = str(p.get("role", "")).lower()
+            if role == "from":
+                from_party = p.get("name") or p.get("id")
+            if role == "to":
+                to_party = p.get("name") or p.get("id")
+
+        if direction and direction.lower() == "incoming":
+            caller = from_party or "Unknown"
+            callee = to_party or "Unknown"
+
+        elif direction and direction.lower() == "outgoing":
+            caller = from_party or "Unknown"
+            callee = to_party or "Unknown"
+
+        else:
+            # fallback
+            caller = from_party or "Unknown"
+            callee = to_party or "Unknown"
+
+        # ===========================
+        #   BUILD DB ENTRY
+        # ===========================
+
         call = models.CallLog(
             ufdr_id=ufdr_id,
             caller=str(caller),
             callee=str(callee),
             timestamp=normalize_timestamp(timestamp) if timestamp else None,
-            duration_seconds=int(duration),
-            call_type=str(call_type)
+            duration_seconds=duration_seconds,
+            call_type=direction or "Unknown",
+            source=source or "Unknown"
         )
 
         db.add(call)
         imported_count += 1
 
     # ===========================
-    # Save Results
+    # SAVE RESULTS
     # ===========================
     if imported_count == 0:
         print("[CALLS] ERROR: No valid calls parsed")
