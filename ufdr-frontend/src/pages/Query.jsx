@@ -187,7 +187,7 @@ export default function AdvancedForensicQuery() {
     }, [caseId, showStatus]);
 
     // --------------------------------------------------
-    // 2. RUN AI QUERY WITH SESSION CORRELATION
+    // 2. RUN AI QUERY WITH SESSION CORRELATION - FIXED
     // --------------------------------------------------
     const runQuery = useCallback(async () => {
         if (!caseValid) return showStatus("Validate the case ID first.", 'error');
@@ -214,7 +214,19 @@ export default function AdvancedForensicQuery() {
                 return;
             }
 
-            const { sql_raw, sql_final, result } = res.data;
+            // FIXED: Proper destructuring with backend flags
+            const { 
+                sql_raw, 
+                sql_final, 
+                result, 
+                is_follow_up: backendIsFollowUp = false 
+            } = res.data;
+
+            if (!sql_final) {
+                showStatus("Backend did not return SQL. Check server logs.", 'error');
+                setLoading(false);
+                return;
+            }
 
             if (!result || typeof result !== 'object') {
                 showStatus("Invalid result structure from backend.", 'error');
@@ -222,7 +234,8 @@ export default function AdvancedForensicQuery() {
                 return;
             }
 
-            const { rows: resultRows, columns: resultColumns } = result;
+            const resultRows = result.rows || [];
+            const resultColumns = result.columns || [];
 
             if (!Array.isArray(resultRows)) {
                 showStatus("Backend did not return valid rows array.", 'error');
@@ -236,22 +249,20 @@ export default function AdvancedForensicQuery() {
                 return;
             }
 
-            // Update session context
+            // FIXED: Single session context update using backend flag
             const newQueryCount = sessionContext.totalQueries + 1;
-            const isFollowUp = newQueryCount > 1;
-
             setSessionContext({
                 totalQueries: newQueryCount,
-                lastSQL: sql_final || "",
+                lastSQL: sql_final,
                 lastColumns: resultColumns,
-                correlationActive: isFollowUp
+                correlationActive: backendIsFollowUp
             });
 
-            setSqlFinal(sql_final || "");
+            setSqlFinal(sql_final);
             setRows(resultRows);
             setColumns(resultColumns);
 
-            // Add to query history with correlation info
+            // FIXED: Single query history update using backend flag
             setQueryHistory(prev => [...prev, {
                 queryNumber: newQueryCount,
                 question: question.trim(),
@@ -259,17 +270,18 @@ export default function AdvancedForensicQuery() {
                 sql_final: sql_final || "",
                 rowCount: resultRows.length,
                 timestamp: new Date().toLocaleTimeString(),
-                isFollowUp: isFollowUp,
-                correlatedWith: isFollowUp ? newQueryCount - 1 : null
+                isFollowUp: backendIsFollowUp,  // Backend-driven!
+                correlatedWith: backendIsFollowUp ? newQueryCount - 1 : null
             }]);
 
+            // Success message
             if (resultRows.length > 0) {
                 const gd = processGraphData(resultRows);
                 const numericKey = Object.keys(resultRows[0] || {}).find(
                     (k) => !isNaN(Number(resultRows[0][k])) && resultRows[0][k] !== null
                 );
 
-                const correlationMsg = isFollowUp ? ` [Correlated with Query #${newQueryCount - 1}]` : "";
+                const correlationMsg = backendIsFollowUp ? ` [Correlated with Query #${newQueryCount - 1}]` : "";
                 
                 if (gd.length > 0) {
                     showStatus(`Query #${newQueryCount} successful${correlationMsg}. ${resultRows.length} rows returned. Charted: '${numericKey}'.`, 'success');
@@ -390,7 +402,7 @@ export default function AdvancedForensicQuery() {
     }, [selectedRows, rows, caseId, ufdrId, sqlFinal, notes, sessionId, sessionContext, queryHistory, showStatus]);
 
     // --------------------------------------------------
-    // UI STYLES & RENDER
+    // UI STYLES & RENDER (unchanged)
     // --------------------------------------------------
     const accentColorPrimary = '#00BCD4';
     const accentColorSecondary = '#8BC34A';
@@ -402,7 +414,6 @@ export default function AdvancedForensicQuery() {
     const hasCategoricalKey = graphData.length > 0 && Object.keys(rows[0] || {}).find(
         (k) => isNaN(Number(rows[0][k])) && rows[0][k] !== null
     );
-
     return (
         <div className="container">
             <style>{`

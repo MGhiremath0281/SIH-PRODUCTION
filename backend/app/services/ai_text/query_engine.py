@@ -86,9 +86,23 @@ def get_session(session_id: Optional[str]) -> Optional[SessionData]:
                 pass
             return None
 
+        # NEW: Extract table context from last_columns for follow-up detection
+        if "last_columns" in sess and sess["last_columns"]:
+            sess["table_context"] = extract_table_context(sess["last_columns"])
+        
         # Refresh sliding TTL
         sess["timestamp"] = now
         return sess
+
+
+def extract_table_context(columns: List[str]) -> set:
+    """Extract table names from column names for context matching."""
+    tables = set()
+    for col in columns:
+        if '_' in col:
+            table = col.split('_')[0].lower()
+            tables.add(table)
+    return tables
 
 
 def save_session(
@@ -363,34 +377,61 @@ def should_use_gemini(q: str) -> bool:
 
 
 def is_follow_up(question: str, session: Optional[SessionData]) -> bool:
-    """
-    Detect refinement-style follow-up queries:
-    Examples:
-        "only images"
-        "from john"
-        "sort by date desc"
-        "make it top 20"
-    """
+    """2nd query = Follow-up, 3rd+ = New unless strong refinement."""
     if not session or not session.get("last_sql"):
         return False
-
+    
     q = question.lower().strip()
-
     if is_direct_sql(q):
         return False
-
+    
     words = q.split()
-    if len(words) <= 7:
+    if len(words) > 6:
+        return False
+    
+    # REFINEMENT MARKERS
+    refinement_markers = {
+        'only', 'just', 'filter', 'exclude', 'without', 'except',
+        'sort', 'order', 'desc', 'asc', 'group', 'by',
+        'limit', 'top', 'first', 'last', 'most', 'least', 'frequent'
+    }
+    
+    refinement_words = {w for w in words if w in refinement_markers}
+    
+    # RULE 1: 2+ markers = STRONG follow-up (e.g., "most frequent")
+    if len(refinement_words) >= 2:
+        logger.info(f"STRONG follow-up (2+ markers): {refinement_words}")
         return True
+    
+    # RULE 2: 1 marker = Weak follow-up (needs table match)
+    if len(refinement_words) == 1:
+        table_context = session.get("table_context", set())
+        query_words = set(q.split())
+        overlap = query_words.intersection(table_context)
+        if len(overlap) > 0:
+            logger.info(f"Weak follow-up with table match: {overlap}")
+            return True
+        return False
+    
+    # RULE 3: NO markers = New query (e.g., "show all chats")
+    logger.info(f"NO refinement markers: '{q}' → NEW QUERY")
+    return False
 
-    refinement_markers = [
-        "only", "just", "filter", "add", "remove",
-        "sort", "order", "desc", "asc",
-        "limit", "top", "yesterday", "today",
-        "after", "before", "between", "exclude",
-    ]
 
-    return any(w in refinement_markers for w in words)
+
+def table_context_match(query: str, last_columns: List[str]) -> bool:
+    """Check if query references same table context."""
+    query_words = set(query.lower().split())
+    last_tables = set()
+    
+    for col in last_columns:
+        if '_' in col:
+            table = col.split('_')[0]
+            last_tables.add(table.lower())
+    
+    overlap = query_words.intersection(last_tables)
+    return len(overlap) > 0
+
 # =====================================================================
 # RESERVED WORDS + ALIAS HANDLING
 # =====================================================================
@@ -752,6 +793,12 @@ def generate_and_run(
 
     # ============ Load session ============
     session = get_session(session_id)
+
+    # ============ NEW: Context Reset Logic ============
+    if session and session.get("last_sql"):
+        if not is_follow_up(question_clean, session):
+            session = None
+            logger.info("New context detected → fresh SQL generation")
 
     # ============ Determine SQL generation path ============
     if is_direct_sql(question_clean):
