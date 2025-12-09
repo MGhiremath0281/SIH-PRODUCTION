@@ -67,7 +67,6 @@ class SessionData(dict):
 _session_store: Dict[str, SessionData] = {}
 _session_lock = Lock()
 
-
 def get_session(session_id: Optional[str]) -> Optional[SessionData]:
     """Retrieve a session if exists and not expired."""
     if not session_id:
@@ -86,12 +85,12 @@ def get_session(session_id: Optional[str]) -> Optional[SessionData]:
                 pass
             return None
 
-        # NEW: Extract table context from last_columns for follow-up detection
+        # FIXED: Ensure table_context exists
         if "last_columns" in sess and sess["last_columns"]:
             sess["table_context"] = extract_table_context(sess["last_columns"])
         
-        # Refresh sliding TTL
         sess["timestamp"] = now
+        logger.info(f"LOADED session {session_id[:8]} table_context={sess.get('table_context', set())}")
         return sess
 
 
@@ -99,27 +98,14 @@ def extract_table_context(columns: List[str]) -> set:
     """Extract table names from column names for context matching."""
     tables = set()
     for col in columns:
-        if '_' in col:
-            table = col.split('_')[0].lower()
-            tables.add(table)
+        col_lower = col.lower()
+        # Handle common patterns: browsing_id, browsing_session_id, etc.
+        if '_' in col_lower:
+            parts = col_lower.split('_')
+            if len(parts) > 1 and parts[0] not in ['case', 'ufdr']:
+                tables.add(parts[0])
+        logger.info(f"Column '{col}' → table '{parts[0] if 'parts' in locals() else 'none'}'")
     return tables
-
-
-def save_session(
-    session_id: Optional[str],
-    last_sql: str,
-    last_columns: Optional[List[str]] = None,
-) -> None:
-    """Save conversation context for follow-up queries."""
-    if not session_id:
-        return
-
-    with _session_lock:
-        _session_store[session_id] = SessionData(
-            last_sql=last_sql,
-            last_columns=last_columns or [],
-            timestamp=time.time(),
-        )
 
 
 # =====================================================================
@@ -375,9 +361,8 @@ def should_use_gemini(q: str) -> bool:
 
     return True
 
-
 def is_follow_up(question: str, session: Optional[SessionData]) -> bool:
-    """2nd query = Follow-up, 3rd+ = New unless strong refinement."""
+    """'most frequent' = STRONG follow-up, 'show chats' = NEW query."""
     if not session or not session.get("last_sql"):
         return False
     
@@ -389,33 +374,19 @@ def is_follow_up(question: str, session: Optional[SessionData]) -> bool:
     if len(words) > 6:
         return False
     
-    # REFINEMENT MARKERS
-    refinement_markers = {
-        'only', 'just', 'filter', 'exclude', 'without', 'except',
-        'sort', 'order', 'desc', 'asc', 'group', 'by',
-        'limit', 'top', 'first', 'last', 'most', 'least', 'frequent'
-    }
+    # STRONG REFINEMENT MARKERS (2+ = always follow-up)
+    strong_markers = {'most', 'frequent', 'top', 'only', 'sort', 'group', 'limit'}
+    refinement_words = {w for w in words if w in strong_markers}
     
-    refinement_words = {w for w in words if w in refinement_markers}
-    
-    # RULE 1: 2+ markers = STRONG follow-up (e.g., "most frequent")
+    # RULE: 2+ strong markers = ALWAYS follow-up
     if len(refinement_words) >= 2:
-        logger.info(f"STRONG follow-up (2+ markers): {refinement_words}")
+        logger.info(f"STRONG FOLLOW-UP: {refinement_words} in '{q}'")
         return True
     
-    # RULE 2: 1 marker = Weak follow-up (needs table match)
-    if len(refinement_words) == 1:
-        table_context = session.get("table_context", set())
-        query_words = set(q.split())
-        overlap = query_words.intersection(table_context)
-        if len(overlap) > 0:
-            logger.info(f"Weak follow-up with table match: {overlap}")
-            return True
-        return False
-    
-    # RULE 3: NO markers = New query (e.g., "show all chats")
-    logger.info(f"NO refinement markers: '{q}' → NEW QUERY")
+    # NO strong markers = NEW query
+    logger.info(f"NEW QUERY: '{q}' (markers: {refinement_words})")
     return False
+
 
 
 
