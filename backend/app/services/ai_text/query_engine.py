@@ -1,29 +1,38 @@
 """
-Production-grade AI → SQL query engine (SMART MODE + SESSION CONTEXT)
-Updated for NEW React Frontend (2025)
-- ONE Gemini call per query.
-- Follow-up queries refine previous SQL.
-- Direct SQL → no Gemini.
-- Vague queries → error, no Gemini.
-- Full UFDR + case_id filter enforcement.
-- Compatible with new AIQueryResponse format.
+Production-grade AI → SQL query engine with INTELLIGENT CACHING
+Optimizations:
+- Multi-level caching (schema, UFDR mappings, query results)
+- Redis-backed distributed cache (with in-memory fallback)
+- Query result caching with smart invalidation
+- Connection pooling optimization
 """
 
 from typing import Optional, Dict, Any, List, Tuple
 import logging
 import re
 import time
+import hashlib
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from functools import lru_cache
 
 import pandas as pd
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.engine import Engine, Result
+from sqlalchemy.pool import QueuePool
 
 from google import genai
 from app.core.config import settings
 
+# Optional Redis support (graceful fallback to memory cache)
+try:
+    import redis
+    import pickle
+    REDIS_AVAILABLE = True
+except ImportError:
+    REDIS_AVAILABLE = False
+    redis = None
 
 # =====================================================================
 # CONFIG
@@ -36,9 +45,20 @@ GEMINI_MODEL = "gemini-2.5-flash"
 LLM_TIMEOUT = 25
 SQL_EXEC_TIMEOUT = 12
 MAX_ROWS_RETURN = 2000
-PIPELINE_TIMEOUT = 30  # router uses this
+PIPELINE_TIMEOUT = 30
 
-executor = ThreadPoolExecutor(max_workers=6)
+# Cache TTLs (in seconds)
+SCHEMA_CACHE_TTL = 3600  # 1 hour
+UFDR_CACHE_TTL = 300  # 5 minutes
+QUERY_CACHE_TTL = 180  # 3 minutes
+SESSION_TTL = 600  # 10 minutes
+
+# Redis configuration (optional)
+REDIS_HOST = getattr(settings, 'REDIS_HOST', 'localhost')
+REDIS_PORT = getattr(settings, 'REDIS_PORT', 6379)
+REDIS_DB = getattr(settings, 'REDIS_DB', 0)
+
+executor = ThreadPoolExecutor(max_workers=8)
 
 logger = logging.getLogger("query_engine")
 logger.setLevel(logging.INFO)
@@ -47,155 +67,283 @@ engine: Engine
 
 
 # =====================================================================
-# SESSION STORE (only keeps last SQL for follow-up)
+# CACHING LAYER
 # =====================================================================
 
-SESSION_TTL = 600  # 10 minute sliding expiration
+class CacheManager:
+    """Intelligent multi-tier caching with Redis + Memory."""
+    
+    def __init__(self):
+        self.memory_cache: Dict[str, Tuple[Any, float]] = {}
+        self.cache_lock = Lock()
+        self.redis_client = None
+        
+        if REDIS_AVAILABLE:
+            try:
+                self.redis_client = redis.Redis(
+                    host=REDIS_HOST,
+                    port=REDIS_PORT,
+                    db=REDIS_DB,
+                    decode_responses=False,
+                    socket_connect_timeout=2
+                )
+                self.redis_client.ping()
+                logger.info("✓ Redis cache connected")
+            except Exception as e:
+                logger.warning(f"Redis unavailable, using memory cache only: {e}")
+                self.redis_client = None
+    
+    def _make_key(self, namespace: str, key: str) -> str:
+        return f"qe:{namespace}:{key}"
+    
+    def get(self, namespace: str, key: str, ttl: int = 300) -> Optional[Any]:
+        cache_key = self._make_key(namespace, key)
+        now = time.time()
+        
+        # L1: Memory cache
+        with self.cache_lock:
+            if cache_key in self.memory_cache:
+                value, expiry = self.memory_cache[cache_key]
+                if now < expiry:
+                    return value
+                else:
+                    del self.memory_cache[cache_key]
+        
+        # L2: Redis cache
+        if self.redis_client:
+            try:
+                data = self.redis_client.get(cache_key)
+                if data:
+                    value = pickle.loads(data)
+                    with self.cache_lock:
+                        self.memory_cache[cache_key] = (value, now + ttl)
+                    return value
+            except Exception as e:
+                logger.debug(f"Redis get error: {e}")
+        
+        return None
+    
+    def set(self, namespace: str, key: str, value: Any, ttl: int = 300):
+        cache_key = self._make_key(namespace, key)
+        now = time.time()
+        
+        with self.cache_lock:
+            self.memory_cache[cache_key] = (value, now + ttl)
+        
+        if self.redis_client:
+            try:
+                data = pickle.dumps(value)
+                self.redis_client.setex(cache_key, ttl, data)
+            except Exception as e:
+                logger.debug(f"Redis set error: {e}")
+    
+    def invalidate(self, namespace: str, pattern: str = "*"):
+        pattern_key = f"qe:{namespace}:{pattern}"
+        with self.cache_lock:
+            keys_to_delete = [
+                k for k in self.memory_cache.keys()
+                if k.startswith(f"qe:{namespace}:")
+            ]
+            for k in keys_to_delete:
+                del self.memory_cache[k]
+        
+        if self.redis_client:
+            try:
+                cursor = 0
+                while True:
+                    cursor, keys = self.redis_client.scan(
+                        cursor, match=pattern_key, count=100
+                    )
+                    if keys:
+                        self.redis_client.delete(*keys)
+                    if cursor == 0:
+                        break
+            except Exception as e:
+                logger.debug(f"Redis invalidate error: {e}")
 
+
+cache = CacheManager()
+
+
+# =====================================================================
+# SESSION STORE
+# =====================================================================
 
 class SessionData(dict):
-    """
-    {
-        "last_sql": str,
-        "last_columns": List[str],
-        "timestamp": float
-    }
-    """
     pass
 
 
 _session_store: Dict[str, SessionData] = {}
 _session_lock = Lock()
 
+
+def extract_table_context(columns: List[str]) -> set:
+    tables = set()
+    for col in columns:
+        col_lower = col.lower()
+        if '_' in col_lower:
+            parts = col_lower.split('_')
+            if len(parts) > 1 and parts[0] not in ['case', 'ufdr']:
+                tables.add(parts[0])
+    return tables
+
+
 def get_session(session_id: Optional[str]) -> Optional[SessionData]:
-    """Retrieve a session if exists and not expired."""
     if not session_id:
         return None
-
+    
+    cached = cache.get("session", session_id, SESSION_TTL)
+    if cached:
+        return cached
+    
     now = time.time()
     with _session_lock:
         sess = _session_store.get(session_id)
         if not sess:
             return None
-
+        
         if now - sess.get("timestamp", 0) > SESSION_TTL:
             try:
                 del _session_store[session_id]
             except KeyError:
                 pass
             return None
-
-        # FIXED: Ensure table_context exists
+        
         if "last_columns" in sess and sess["last_columns"]:
             sess["table_context"] = extract_table_context(sess["last_columns"])
         
         sess["timestamp"] = now
-        logger.info(f"LOADED session {session_id[:8]} table_context={sess.get('table_context', set())}")
+        cache.set("session", session_id, sess, SESSION_TTL)
         return sess
 
 
-def extract_table_context(columns: List[str]) -> set:
-    """Extract table names from column names for context matching."""
-    tables = set()
-    for col in columns:
-        col_lower = col.lower()
-        # Handle common patterns: browsing_id, browsing_session_id, etc.
-        if '_' in col_lower:
-            parts = col_lower.split('_')
-            if len(parts) > 1 and parts[0] not in ['case', 'ufdr']:
-                tables.add(parts[0])
-        logger.info(f"Column '{col}' → table '{parts[0] if 'parts' in locals() else 'none'}'")
-    return tables
+def save_session(session_id: Optional[str], last_sql: str, last_columns: List[str]):
+    if not session_id:
+        return
+    
+    sess = SessionData({
+        "last_sql": last_sql,
+        "last_columns": last_columns,
+        "timestamp": time.time()
+    })
+    
+    with _session_lock:
+        _session_store[session_id] = sess
+    
+    cache.set("session", session_id, sess, SESSION_TTL)
 
 
 # =====================================================================
-# INITIALIZATION (Gemini + PostgreSQL)
+# INITIALIZATION
 # =====================================================================
 
 if GOOGLE_API_KEY in ["", None, "YOUR_API_KEY", "YOUR_NEW_AND_VALID_GEMINI_API_KEY_HERE"]:
     raise ValueError("Invalid GOOGLE_API_KEY in config")
 
-# Gemini init
 try:
     client = genai.Client(api_key=GOOGLE_API_KEY)
-    logger.info("Gemini client initialized.")
+    logger.info("✓ Gemini client initialized")
 except Exception as e:
-    logger.critical("Gemini init failed: %s", e)
+    logger.critical(f"✗ Gemini init failed: {e}")
     raise
 
-# Database init
 try:
     if "user:password" in DATABASE_URL:
         raise ValueError("DATABASE_URL placeholder present")
-
-    connect_args = {
-        "options": f"-c statement_timeout={SQL_EXEC_TIMEOUT * 1000}"
-    }
-
+    
     engine = create_engine(
         DATABASE_URL,
+        poolclass=QueuePool,
+        pool_size=10,
+        max_overflow=20,
         pool_pre_ping=True,
+        pool_recycle=3600,
+        echo=False,
         future=True,
-        connect_args=connect_args,
+        connect_args={
+            "options": f"-c statement_timeout={SQL_EXEC_TIMEOUT * 1000}"
+        },
     )
-
+    
     with engine.connect() as c:
         c.execute(text("SELECT 1"))
-
-    logger.info("Database connected successfully.")
+    
+    logger.info("✓ Database connected with optimized pooling")
 
 except Exception as e:
-    logger.critical("Database initialization error: %s", e)
+    logger.critical(f"✗ Database initialization error: {e}")
     raise
+
+
 # =====================================================================
-# SCHEMA INTROSPECTION
+# SCHEMA INTROSPECTION (CACHED)
 # =====================================================================
 
-def load_schema(engine_ref: Engine = None) -> Tuple[str, pd.DataFrame]:
-    """
-    Load database schema for Gemini prompt.
-    NOTE: Router calls load_schema() with no args, so engine_ref is optional.
-    """
-    eng = engine_ref or engine
-
+@lru_cache(maxsize=1)
+def _load_schema_uncached(engine_id: int) -> Tuple[str, pd.DataFrame]:
     sql = """
     SELECT table_name, column_name, data_type
     FROM information_schema.columns
     WHERE table_schema='public'
     ORDER BY table_name, ordinal_position;
     """
-
-    with eng.connect() as conn:
+    
+    with engine.connect() as conn:
         df = pd.read_sql(text(sql), conn)
-
+    
     lines = []
     for t in df["table_name"].unique():
         cols = df[df["table_name"] == t]["column_name"].tolist()
         lines.append(f"- {t}({', '.join(cols)})")
-
+    
     schema_text = "\n".join(lines)
     return schema_text, df
 
 
+def load_schema(engine_ref: Engine = None) -> Tuple[str, pd.DataFrame]:
+    cache_key = f"schema_{int(time.time() // 3600)}"
+    
+    cached = cache.get("schema", cache_key, SCHEMA_CACHE_TTL)
+    if cached:
+        logger.debug("Schema loaded from cache")
+        return cached
+    
+    logger.info("Loading fresh schema from database...")
+    result = _load_schema_uncached(id(engine))
+    cache.set("schema", cache_key, result, SCHEMA_CACHE_TTL)
+    
+    return result
+
+
 def get_tables_with_column(df: pd.DataFrame, column_name: str) -> List[str]:
-    """Return list of tables that contain a specific column."""
     return df[df["column_name"] == column_name]["table_name"].unique().tolist()
 
 
 def get_ufdr_ids_for_case(case_id: str) -> List[int]:
-    """Return IDs of UFDR files belonging to a case."""
+    cache_key = f"case_{case_id}"
+    
+    cached = cache.get("ufdr", cache_key, UFDR_CACHE_TTL)
+    if cached is not None:
+        logger.debug(f"UFDR IDs for case {case_id} loaded from cache")
+        return cached
+    
     sql = "SELECT id FROM ufdr_files WHERE case_id = :cid"
     try:
         with engine.connect() as conn:
             rows = conn.execute(text(sql), {"cid": case_id}).fetchall()
-        return [r[0] for r in rows]
+        result = [r[0] for r in rows]
+        
+        cache.set("ufdr", cache_key, result, UFDR_CACHE_TTL)
+        logger.info(f"Loaded {len(result)} UFDR IDs for case {case_id}")
+        
+        return result
     except Exception:
         logger.exception("Failed to load UFDR IDs")
         return []
 
 
 # =====================================================================
-# PROMPT BUILDING (FOR GEMINI — ONE CALL PER QUERY)
+# PROMPT BUILDING
 # =====================================================================
 
 def build_initial_prompt(
@@ -205,9 +353,6 @@ def build_initial_prompt(
     case_id: str,
     ufdr_id: Optional[str]
 ) -> str:
-    """
-    Prompt for FIRST natural-language query.
-    """
     tables_case_str = ", ".join(tables_case) or "None"
     tables_ufdr_str = ", ".join(tables_ufdr) or "None"
 
@@ -249,10 +394,6 @@ Your task: Generate clean SELECT SQL. NO security filters.
 
 
 def build_followup_prompt(previous_sql: str, refinement: str) -> str:
-    """
-    Prompt for FOLLOW-UP queries.
-    User wants to refine the previous SQL, not start a new query.
-    """
     return f"""
 You are refining an existing PostgreSQL SELECT query.
 
@@ -273,11 +414,10 @@ RULES:
 
 
 # =====================================================================
-# GEMINI CALL — ALWAYS EXACTLY ONE CALL PER QUERY
+# GEMINI CALLS
 # =====================================================================
 
 def ask_gemini_raw(question: str, prompt: str) -> str:
-    """Low-level Gemini call."""
     try:
         full_text = f"{prompt}\n\nUser:\n{question}"
 
@@ -296,12 +436,6 @@ def ask_gemini_raw(question: str, prompt: str) -> str:
 
 
 def ask_gemini(question: str, prompt: str, timeout: int = LLM_TIMEOUT) -> str:
-    """
-    Top-level Gemini call wrapper.
-    Ensures:
-    - EXACTLY ONE API call
-    - Timeout enforced
-    """
     future = executor.submit(ask_gemini_raw, question, prompt)
 
     try:
@@ -319,14 +453,10 @@ def ask_gemini(question: str, prompt: str, timeout: int = LLM_TIMEOUT) -> str:
 
 
 # =====================================================================
-# DIRECT SQL DETECTION + FOLLOW-UP DETECTION
+# QUERY DETECTION
 # =====================================================================
 
 def is_direct_sql(q: str) -> bool:
-    """
-    Detect if user wrote SQL directly.
-    If true → skip Gemini entirely.
-    """
     ql = q.strip().lower()
 
     if ql.startswith(("select ", "with ", "explain ", "describe ")):
@@ -342,9 +472,6 @@ def is_direct_sql(q: str) -> bool:
 
 
 def should_use_gemini(q: str) -> bool:
-    """
-    Decide whether to use Gemini for NATURAL LANGUAGE queries.
-    """
     q = q.strip()
     if not q:
         return False
@@ -361,8 +488,8 @@ def should_use_gemini(q: str) -> bool:
 
     return True
 
+
 def is_follow_up(question: str, session: Optional[SessionData]) -> bool:
-    """'most frequent' = STRONG follow-up, 'show chats' = NEW query."""
     if not session or not session.get("last_sql"):
         return False
     
@@ -374,24 +501,18 @@ def is_follow_up(question: str, session: Optional[SessionData]) -> bool:
     if len(words) > 6:
         return False
     
-    # STRONG REFINEMENT MARKERS (2+ = always follow-up)
     strong_markers = {'most', 'frequent', 'top', 'only', 'sort', 'group', 'limit'}
     refinement_words = {w for w in words if w in strong_markers}
     
-    # RULE: 2+ strong markers = ALWAYS follow-up
     if len(refinement_words) >= 2:
         logger.info(f"STRONG FOLLOW-UP: {refinement_words} in '{q}'")
         return True
     
-    # NO strong markers = NEW query
     logger.info(f"NEW QUERY: '{q}' (markers: {refinement_words})")
     return False
 
 
-
-
 def table_context_match(query: str, last_columns: List[str]) -> bool:
-    """Check if query references same table context."""
     query_words = set(query.lower().split())
     last_tables = set()
     
@@ -403,8 +524,9 @@ def table_context_match(query: str, last_columns: List[str]) -> bool:
     overlap = query_words.intersection(last_tables)
     return len(overlap) > 0
 
+
 # =====================================================================
-# RESERVED WORDS + ALIAS HANDLING
+# SQL PARSING HELPERS
 # =====================================================================
 
 SQL_RESERVED_WORDS = {
@@ -418,13 +540,8 @@ SQL_RESERVED_WORDS = {
 
 
 def get_alias_map(sql: str) -> Dict[str, str]:
-    """
-    Detect table aliases ONLY for top-level FROM/JOIN.
-    Prevents Gemini mistakes like aliasing to SQL keywords.
-    """
     alias_map = {}
 
-    # Pattern for FROM table AS alias or FROM table alias
     pattern = re.compile(
         r"(?:FROM|JOIN)\s+"
         r"(?:public\.)?(?P<table>\w+)"
@@ -444,10 +561,6 @@ def get_alias_map(sql: str) -> Dict[str, str]:
 
 
 def prefix_for_table(sql: str, table: str) -> str:
-    """
-    Returns alias for a table if it exists and isn't a SQL keyword.
-    Otherwise returns the table name.
-    """
     table_lower = table.lower()
     alias_map = get_alias_map(sql)
 
@@ -459,15 +572,7 @@ def prefix_for_table(sql: str, table: str) -> str:
     return table
 
 
-# =====================================================================
-# TABLE PRESENCE DETECTION (TOP-LEVEL QUERY ONLY)
-# =====================================================================
-
 def table_in_query(sql: str, table: str) -> bool:
-    """
-    Detect if a table is present in top-level FROM/JOIN.
-    Ensures subqueries do NOT trigger unwanted filters.
-    """
     table = table.lower()
     depth = 0
     top_sql = []
@@ -490,24 +595,16 @@ def table_in_query(sql: str, table: str) -> bool:
     return bool(pattern.search(top_sql))
 
 
-# =====================================================================
-# CONDITION INSERTION (SAFE WHERE INJECTION)
-# =====================================================================
-
 order_group_pattern = re.compile(
     r"(?i)\s+(ORDER\s+BY|GROUP\s+BY|HAVING|LIMIT)\b"
 )
 
 
 def insert_condition(sql: str, condition: str) -> str:
-    """
-    Inject WHERE condition or AND <condition> based on existing SQL.
-    """
     sql = sql.strip().rstrip(";")
     condition = condition.strip()
     condition = re.sub(r"(?i)^where\s+", "", condition)
 
-    # Remove bad prefixes like "on.case_id"
     for kw in SQL_RESERVED_WORDS:
         condition = re.sub(
             rf"\b{kw}\.\w+",
@@ -534,13 +631,10 @@ def insert_condition(sql: str, condition: str) -> str:
 
 
 # =====================================================================
-# UFDR SECURITY VALIDATION
+# SECURITY & SAFETY
 # =====================================================================
 
 def verify_ufdr_security(sql: str, tables_ufdr: List[str], case_id: str) -> bool:
-    """
-    Ensures ANY ufdr table in the SQL includes ufdr_id filtering.
-    """
     lower = sql.lower()
 
     for tbl in tables_ufdr:
@@ -552,19 +646,13 @@ def verify_ufdr_security(sql: str, tables_ufdr: List[str], case_id: str) -> bool
     return True
 
 
-# =====================================================================
-# SQL SAFETY
-# =====================================================================
-
 def is_sql_safe(sql: str) -> bool:
-    """Blocks dangerous SQL."""
     blk = ["delete", "drop", "truncate", "alter", "update", "insert", "create"]
     sl = sql.lower()
     return not any(b in sl for b in blk)
 
 
 def sanitize_input(val: Optional[str], is_id: bool = False) -> Optional[str]:
-    """Ensure case/UFDR IDs are safe strings."""
     if val is None:
         return None
 
@@ -575,10 +663,6 @@ def sanitize_input(val: Optional[str], is_id: bool = False) -> Optional[str]:
     return val
 
 
-# =====================================================================
-# FILTER APPLICATION (CRITICAL BUSINESS LOGIC)
-# =====================================================================
-
 def apply_filters(
     sql: str,
     case_id: str,
@@ -587,18 +671,9 @@ def apply_filters(
     tables_ufdr: List[str],
     allowed_ufdr_ids: List[int]
 ) -> str:
-    """
-    Inject security filters:
-    1. case_id filter (always)
-    2. ufdr_id IN <allowed> filter
-    3. optional specific ufdr_id filter
-    """
     sql = sql.strip().rstrip(";")
     alias_map = get_alias_map(sql)
 
-    # ------------------------------------------------------
-    # 1. CASE FILTER
-    # ------------------------------------------------------
     for table in tables_case:
         if table_in_query(sql, table):
             prefix = prefix_for_table(sql, table)
@@ -606,9 +681,6 @@ def apply_filters(
             sql = insert_condition(sql, cond)
             logger.info(f"Applied CASE filter to {table}: {cond}")
 
-    # ------------------------------------------------------
-    # 2. UFDR SECURITY (allowed IDs)
-    # ------------------------------------------------------
     if allowed_ufdr_ids:
         allowed_str = ",".join(str(x) for x in allowed_ufdr_ids)
         for table in tables_ufdr:
@@ -624,16 +696,13 @@ def apply_filters(
                     f"No UFDR files available for case {case_id}, cannot query table {table}"
                 )
 
-    # ------------------------------------------------------
-    # 3. SPECIFIC UFDR FILTER IF USER SELECTED
-    # ------------------------------------------------------
     if ufdr_id:
         try:
             uf_specific = int(ufdr_id)
         except ValueError:
             uf_specific = None
 
-        if uf_specific in allowed_ufdr_ids:
+        if uf_specific and uf_specific in allowed_ufdr_ids:
             for table in tables_ufdr:
                 if table_in_query(sql, table):
                     prefix = prefix_for_table(sql, table)
@@ -641,28 +710,22 @@ def apply_filters(
                     sql = insert_condition(sql, cond)
                     logger.info(f"Applied user UFDR filter: {cond}")
 
-    # ------------------------------------------------------
-    # Final validation
-    # ------------------------------------------------------
     sql = sql.rstrip(";") + ";"
     if not verify_ufdr_security(sql, tables_ufdr, case_id):
         raise RuntimeError("UFDR security validation failed")
 
     return sql
+
+
 # =====================================================================
-# SQL EXECUTION HELPERS
+# SQL EXECUTION
 # =====================================================================
 
 def _execute_sql_blocking(sql: str, limit: int) -> Dict[str, Any]:
-    """
-    Run SQL synchronously inside a thread.
-    Returns rows + columns, enforces row cap.
-    """
     with engine.connect() as conn:
         result: Result = conn.execute(text(sql))
 
         if not result.returns_rows:
-            # Non-select (shouldn't normally happen due to safety)
             return {
                 "columns": ["message"],
                 "rows": [f"Rows affected: {result.rowcount}"],
@@ -674,7 +737,6 @@ def _execute_sql_blocking(sql: str, limit: int) -> Dict[str, Any]:
         truncated = len(rows_raw) > limit
         rows_raw = rows_raw[:limit]
 
-        # Normalize output
         out_rows = []
         for row in rows_raw:
             values = []
@@ -701,9 +763,6 @@ def _execute_sql_blocking(sql: str, limit: int) -> Dict[str, Any]:
 
 
 def run_sql_and_serialize(sql: str, timeout: int = SQL_EXEC_TIMEOUT) -> Dict[str, Any]:
-    """
-    Executes SQL using thread pool with timeout protection.
-    """
     future = executor.submit(_execute_sql_blocking, sql, MAX_ROWS_RETURN)
     try:
         return future.result(timeout=timeout)
@@ -713,7 +772,39 @@ def run_sql_and_serialize(sql: str, timeout: int = SQL_EXEC_TIMEOUT) -> Dict[str
 
 
 # =====================================================================
-# MAIN PIPELINE (SMART MODE)
+# QUERY RESULT CACHING
+# =====================================================================
+
+def generate_query_hash(sql: str, case_id: str, ufdr_id: Optional[str]) -> str:
+    content = f"{sql}|{case_id}|{ufdr_id or ''}"
+    return hashlib.sha256(content.encode()).hexdigest()[:16]
+
+
+def get_cached_query_result(
+    sql: str, 
+    case_id: str, 
+    ufdr_id: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    query_hash = generate_query_hash(sql, case_id, ufdr_id)
+    cached = cache.get("query", query_hash, QUERY_CACHE_TTL)
+    if cached:
+        logger.info(f"✓ Query result from cache (hash: {query_hash})")
+    return cached
+
+
+def cache_query_result(
+    sql: str,
+    case_id: str,
+    ufdr_id: Optional[str],
+    result: Dict[str, Any]
+):
+    query_hash = generate_query_hash(sql, case_id, ufdr_id)
+    cache.set("query", query_hash, result, QUERY_CACHE_TTL)
+    logger.info(f"✓ Query result cached (hash: {query_hash})")
+
+
+# =====================================================================
+# MAIN PIPELINE
 # =====================================================================
 
 def generate_and_run(
@@ -722,19 +813,6 @@ def generate_and_run(
     ufdr_id: Optional[str] = None,
     session_id: Optional[str] = None
 ):
-    """
-    THE OFFICIAL PIPELINE USED BY THE NEW FRONTEND.
-
-    Rules:
-    - Direct SQL → NO Gemini
-    - Natural Language:
-        - Follow-up (refinement) if session.last_sql exists → ONE Gemini call w/ refinement prompt
-        - Otherwise → ONE Gemini call w/ initial prompt
-    - Query too short/vague → reject, NO Gemini call
-    - Apply filters → execute SQL → save session → return result
-    """
-
-    # ============ Validate input ============
     question_clean = (question or "").strip()
     if not question_clean:
         return {
@@ -756,32 +834,25 @@ def generate_and_run(
             "result": {"columns": ["error"], "rows": [str(e)]}
         }
 
-    # ============ Load schema (local, no LLM) ============
     schema_text, schema_df = load_schema(engine)
     tables_case = get_tables_with_column(schema_df, "case_id")
     tables_ufdr = get_tables_with_column(schema_df, "ufdr_id")
     allowed_ufdr_ids = get_ufdr_ids_for_case(case_id)
 
-    # ============ Load session ============
     session = get_session(session_id)
 
-    # ============ NEW: Context Reset Logic ============
     if session and session.get("last_sql"):
         if not is_follow_up(question_clean, session):
             session = None
             logger.info("New context detected → fresh SQL generation")
 
-    # ============ Determine SQL generation path ============
     if is_direct_sql(question_clean):
-        # User wrote SQL directly — skip LLM completely
         logger.info("DIRECT SQL detected → skipping Gemini")
         sql_raw = question_clean
 
     else:
-        # Natural language path
         if session and session.get("last_sql") and is_follow_up(question_clean, session):
-            # FOLLOW-UP query
-            logger.info("FOLLOW-UP detected → refining previous SQL using Gemini")
+            logger.info("FOLLOW-UP detected → refining previous SQL")
 
             followup_prompt = build_followup_prompt(
                 previous_sql=session["last_sql"],
@@ -801,7 +872,6 @@ def generate_and_run(
                 }
 
         elif should_use_gemini(question_clean):
-            # Fresh NATURAL LANGUAGE query — ONE Gemini call
             logger.info("NEW natural-language query → single Gemini call")
 
             initial_prompt = build_initial_prompt(
@@ -821,7 +891,6 @@ def generate_and_run(
                 }
 
         else:
-            # Too short / too vague
             logger.info("Query too vague or too short → no Gemini")
             return {
                 "sql_raw": "",
@@ -835,7 +904,6 @@ def generate_and_run(
                 }
             }
 
-    # ============ SQL safety check ============
     if not is_sql_safe(sql_raw):
         return {
             "sql_raw": sql_raw,
@@ -846,7 +914,6 @@ def generate_and_run(
             }
         }
 
-    # ============ Apply SECURITY FILTERS ============
     try:
         sql_filtered = apply_filters(
             sql_raw, case_id, ufdr_id,
@@ -860,9 +927,19 @@ def generate_and_run(
             "result": {"columns": ["error"], "rows": [str(e)]}
         }
 
-    # ============ Execute SQL ============
+    # CHECK CACHE BEFORE EXECUTING
+    cached_result = get_cached_query_result(sql_filtered, case_id, ufdr_id)
+    if cached_result:
+        return {
+            "sql_raw": sql_raw,
+            "sql_final": sql_filtered,
+            "result": cached_result,
+            "cached": True
+        }
+
     try:
         result = run_sql_and_serialize(sql_filtered)
+        cache_query_result(sql_filtered, case_id, ufdr_id, result)
 
     except Exception as e:
         return {
@@ -871,7 +948,6 @@ def generate_and_run(
             "result": {"columns": ["error"], "rows": [str(e)]}
         }
 
-    # ============ Save session context ============
     try:
         save_session(
             session_id,
@@ -881,9 +957,48 @@ def generate_and_run(
     except Exception as e:
         logger.error(f"Session save failed: {e}")
 
-    # ============ Return final structured output ============
     return {
         "sql_raw": sql_raw,
         "sql_final": sql_filtered,
-        "result": result
+        "result": result,
+        "cached": False
+    }
+
+
+# =====================================================================
+# CACHE MANAGEMENT API
+# =====================================================================
+
+def invalidate_case_cache(case_id: str):
+    """Invalidate all cache entries for a specific case."""
+    cache.invalidate("ufdr", f"case_{case_id}")
+    cache.invalidate("query", "*")
+    logger.info(f"Invalidated cache for case {case_id}")
+
+
+def clear_all_caches():
+    """Clear all caches (use during maintenance)."""
+    cache.invalidate("schema", "*")
+    cache.invalidate("ufdr", "*")
+    cache.invalidate("query", "*")
+    cache.invalidate("session", "*")
+    logger.info("All caches cleared")
+
+
+def get_cache_stats() -> Dict[str, Any]:
+    """Get cache statistics."""
+    with cache.cache_lock:
+        memory_count = len(cache.memory_cache)
+    
+    redis_info = {}
+    if cache.redis_client:
+        try:
+            redis_info = cache.redis_client.info("stats")
+        except:
+            pass
+    
+    return {
+        "memory_cache_entries": memory_count,
+        "redis_available": cache.redis_client is not None,
+        "redis_stats": redis_info
     }

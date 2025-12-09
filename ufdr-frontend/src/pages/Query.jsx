@@ -687,10 +687,10 @@ export default function AdvancedForensicQuery() {
                 }
             `}</style>
 
-            <h1>🔍 Advanced AI Forensic Query Dashboard</h1>
+            <h1> AI Forensic Query Dashboard</h1>
 
             {message && (
-                <div className={`status-bar status-${message.type}`}>
+                <div className={`stat   us-bar status-${message.type}`}>
                     {message.text}
                 </div>
             )}

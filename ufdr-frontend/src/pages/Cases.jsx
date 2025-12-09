@@ -575,10 +575,10 @@ export default function Cases() {
           <div style={styles.summaryGrid}>
             <SummaryCard title="Total Chats" value={summary.total_chats} icon={IconChat} />
             <SummaryCard title="Total Calls" value={summary.total_calls} icon={IconPhone} />
-            <SummaryCard title="Total Media" value={summary.total_media} icon={IconCamera} />
+            {/* <SummaryCard title="Total Media" value={summary.total_media} icon={IconCamera} /> */}
             <SummaryCard title="Total Contacts" value={summary.total_contacts} icon={IconUsers} />
             <SummaryCard title="Browser History" value={summary["total_browser_history"]} icon={IconGlobe} />
-            <SummaryCard title="Downloads" value={summary["total_downloads"]} icon={IconDownload} />
+            {/* <SummaryCard title="Downloads" value={summary["total_downloads"]} icon={IconDownload} /> */}
             <SummaryCard title="Locations" value={summary["total_locations"]} icon={IconMapPin} />
           </div>
 
