@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     # --------------------------------------------------------
     # GOOGLE GEMINI API KEY  (DIRECT, NO ENV)
     # --------------------------------------------------------
-    GOOGLE_API_KEY: str = "AIzaSyDdtOGttTACJ24O9526OoQC2xmTzKrQIQg"
+    GOOGLE_API_KEY: str = "AIzaSyB-mvDI-1Xu8-7Y8MG_TodTWCn_tu5zkLo"
 
     # --------------------------------------------------------
     # JWT / AUTH CONFIG

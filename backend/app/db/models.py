@@ -378,3 +378,24 @@ class CrossCaseReport(Base):
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
  
+class InstalledApplication(Base):
+    __tablename__ = "installed_applications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ufdr_id = Column(Integer, ForeignKey("ufdr_files.id"))
+    uploaded_by_id = Column(Integer, ForeignKey("users.id"))
+    filename = Column(String)
+
+    app_id = Column(String)
+    name = Column(String)
+    version = Column(String)
+    identifier = Column(String)
+    purchase_date = Column(String)
+
+    permissions = Column(Text)
+    categories = Column(Text)
+    directories = Column(Text)
+
+    decoding_status = Column(String)
+    is_emulatable = Column(String)
+    operation_mode = Column(String)

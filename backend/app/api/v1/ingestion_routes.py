@@ -30,6 +30,9 @@ from app.services.ingestion.browser_history_parser import parse_browser_history_
 from app.services.ingestion.downloads_parser import parse_downloads_json
 from app.services.ingestion.locations_parser import parse_locations_json
 
+# ✅ NEW INSTALLED APPS PARSER
+from app.services.ingestion.application_parser import parse_installed_applications_json
+
 router = APIRouter(tags=["Ingestion"])
 
 
@@ -118,7 +121,7 @@ async def upload_ufdr_files(
                 parse_contacts_json(db, content, file.filename, current_user.id, ufdr.id)
 
             # ---------------------------------------
-            # NEW INTEL PARSERS (FIXED ROUTING)
+            # NEW INTEL PARSERS
             # ---------------------------------------
             elif "browser_history" in name:
                 parse_browser_history_json(db, content, file.filename, current_user.id, ufdr.id)
@@ -128,6 +131,18 @@ async def upload_ufdr_files(
 
             elif "locations" in name:
                 parse_locations_json(db, content, file.filename, current_user.id, ufdr.id)
+
+            # ---------------------------------------
+            # NEW: INSTALLED APPLICATIONS PARSER
+            # ---------------------------------------
+            elif "installed" in name and "app" in name:
+                parse_installed_applications_json(db, content, file.filename, current_user.id, ufdr.id)
+
+            # ---------------------------------------
+            # MEDIA FILES
+            # ---------------------------------------
+            elif "media" in name or "gallery" in name or "image" in name:
+                parse_media_json(db, content, file.filename, current_user.id, ufdr.id)
 
             else:
                 failed.append(f"{file.filename}: Unsupported file type")

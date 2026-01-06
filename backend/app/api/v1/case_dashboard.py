@@ -10,6 +10,7 @@ router = APIRouter(prefix="/cases/dashboard", tags=["Case Dashboard"])
 
 @router.get("/{case_id}/summary")
 def case_summary(case_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
+
     case = db.query(models.Case).filter_by(id=case_id).first()
     if not case:
         raise HTTPException(404, "Case not found")
@@ -17,14 +18,12 @@ def case_summary(case_id: int, db: Session = Depends(get_db), user=Depends(get_c
     # Get all UFDR IDs associated with the case
     ufdr_ids = select(models.UFDRFile.id).where(models.UFDRFile.case_id == case_id)
 
-    # Use .filter(model.fk.in_(subquery)) and .scalar() to get the counts
-    
     return {
         "case_id": case.id,
         "case_name": case.case_name,
         "case_code": case.case_code,
 
-        # Existing counts
+        # EXISTING COUNTS
         "total_chats": db.query(func.count(models.ChatMessage.id))
             .filter(models.ChatMessage.ufdr_id.in_(ufdr_ids)).scalar() or 0,
 
@@ -37,8 +36,7 @@ def case_summary(case_id: int, db: Session = Depends(get_db), user=Depends(get_c
         "total_contacts": db.query(func.count(models.Contact.id))
             .filter(models.Contact.ufdr_id.in_(ufdr_ids)).scalar() or 0,
 
-        # ✅ NEW COUNTS - These keys match the frontend's bracket notation 
-        # (e.g., summary["total_downloads"])
+        # NEW INTEL COUNTS
         "total_browser_history": db.query(func.count(models.BrowserHistory.id))
             .filter(models.BrowserHistory.ufdr_id.in_(ufdr_ids)).scalar() or 0,
 
@@ -47,4 +45,8 @@ def case_summary(case_id: int, db: Session = Depends(get_db), user=Depends(get_c
 
         "total_locations": db.query(func.count(models.LocationHistory.id))
             .filter(models.LocationHistory.ufdr_id.in_(ufdr_ids)).scalar() or 0,
+
+        # ✅ THE IMPORTANT ONE (FIXES YOUR REACT "Installed Apps — N/A")
+        "total_installed_apps": db.query(func.count(models.InstalledApplication.id))
+            .filter(models.InstalledApplication.ufdr_id.in_(ufdr_ids)).scalar() or 0,
     }

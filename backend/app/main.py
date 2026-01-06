@@ -13,7 +13,7 @@ from app.api.v1 import (
     ingestion_routes,
     officer_heatmap,
     case_charts,
-    evidence_routes,      # <-- Evidence route (NO extra prefix inside)
+    evidence_routes,
     alerts_routes,
     officer_dashboard,
     case_notes,
@@ -32,6 +32,9 @@ from app.api.v1.case_similarity_api import router as case_similarity_router
 from app.api.v1.embedding_api import router as embedding_router
 from app.api.v1.ai_report_api import router as ai_report_router
 from app.api.v1.ai_report_pdf_api import router as ai_report_pdf_router
+
+# NEW (required so import errors do not occur)
+from app.services.ingestion.application_parser import parse_installed_applications_json
 
 # Create tables
 models.Base.metadata.create_all(bind=engine)
@@ -59,11 +62,11 @@ app.include_router(
 )
 
 app.include_router(graph_router)
-
 app.include_router(crosscase_summary_router)
 app.include_router(embedding_router)
 app.include_router(crosscase_ingest_router)
 app.include_router(contact_overlap_bp)
+
 # ===========================
 # OTHER ROUTES
 # ===========================
@@ -72,6 +75,7 @@ app.include_router(
     prefix=f"{settings.API_V1_PREFIX}/ingestion",
     tags=["Ingestion"]
 )
+
 app.include_router(crosscase_bp)
 app.include_router(timeline_router)
 app.include_router(ai_report_router)
@@ -121,10 +125,8 @@ app.include_router(
 )
 
 # ===========================
-# FIXED EVIDENCE ROUTER (BEST OPTION)
+# EVIDENCE ROUTER
 # ===========================
-# evidence_routes.py MUST NOT have prefix="/evidence"
-# only mounted here:
 app.include_router(
     evidence_routes.router,
     prefix=f"{settings.API_V1_PREFIX}/evidence",
@@ -149,9 +151,7 @@ app.include_router(
     tags=["Notifications"]
 )
 
-# ===========================
 # AI QUERY ROUTER
-# ===========================
 app.include_router(
     query_routes.router,
     prefix=f"{settings.API_V1_PREFIX}/query",
