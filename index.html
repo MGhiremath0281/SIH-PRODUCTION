@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI-UFDR Forensic Intelligence | Team Kaizen7</title>
+    <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600;700&family=Public+Sans:wght@300;400;600&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        :root {
+            --cream: #FDFBF7;
+            --moss: #3A4D3F;
+            --walnut: #5D4037;
+            --gold: #B48E4D;
+            --text: #2C2C2C;
+            --border: rgba(74, 93, 78, 0.15);
+            --card-shadow: 0 12px 40px rgba(0,0,0,0.04);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background-color: var(--cream); color: var(--text); font-family: 'Public Sans', sans-serif; line-height: 1.7; }
+
+        header { padding: 80px 20px; text-align: center; border-bottom: 1px solid var(--border); background: #fff; }
+        h1 { font-family: 'Crimson Pro', serif; font-size: clamp(2.2rem, 5vw, 3.5rem); color: var(--moss); margin-bottom: 15px; }
+        .container { max-width: 1100px; margin: 0 auto; padding: 40px 20px; }
+
+        .box { background: white; border: 1px solid var(--border); padding: 40px; border-radius: 12px; margin-bottom: 40px; box-shadow: var(--card-shadow); }
+        h2 { font-family: 'Crimson Pro', serif; color: var(--walnut); font-size: 1.8rem; margin-bottom: 25px; display: flex; align-items: center; gap: 15px; }
+        h2::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+        /* TECH TILES - IMPROVED */
+        .tech-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px; margin: 30px 0; }
+        .tech-tile { 
+            background: #fff; border: 1px solid var(--border); padding: 30px; border-radius: 16px; 
+            display: flex; flex-direction: column; align-items: center; transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        .tech-tile:hover { transform: translateY(-10px); border-color: var(--gold); box-shadow: 0 15px 30px rgba(0,0,0,0.08); }
+        .tech-tile i { font-size: 3rem; color: var(--moss); margin-bottom: 15px; }
+        .tech-tile b { color: var(--moss); font-size: 1.15rem; margin-bottom: 5px; }
+        .tech-tile span { font-size: 0.7rem; text-transform: uppercase; color: var(--gold); font-weight: 800; letter-spacing: 1.5px; margin-bottom: 10px; }
+        .tech-tile p { font-size: 0.85rem; text-align: center; color: #666; line-height: 1.5; }
+
+        /* FEATURE MODULES - IMPROVED */
+        .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 25px; }
+        .feature-item { 
+            background: white; padding: 35px; border-radius: 12px; border: 1px solid var(--border);
+            position: relative; overflow: hidden;
+        }
+        .feature-item::before { content: ""; position: absolute; top: 0; left: 0; width: 4px; height: 100%; background: var(--gold); }
+        .feature-item h3 { font-family: 'Crimson Pro', serif; color: var(--moss); font-size: 1.4rem; margin-bottom: 12px; display: flex; align-items: center; gap: 12px; }
+        .feature-item p { font-size: 0.95rem; color: #444; line-height: 1.6; }
+        .data-tag { display: inline-block; background: var(--cream); color: var(--walnut); padding: 4px 12px; border-radius: 6px; font-size: 0.75rem; font-weight: 700; margin-top: 20px; border: 1px solid var(--border); }
+
+        /* TEAM GRID - IMPROVED */
+        .team-section { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 15px; }
+        .member-card { 
+            background: white; border: 1px solid var(--border); padding: 25px; border-radius: 12px;
+            display: flex; justify-content: space-between; align-items: center; transition: 0.3s;
+        }
+        .member-card:hover { background: var(--moss); color: white; }
+        .member-info b { display: block; font-size: 1.1rem; }
+        .member-info small { color: var(--gold); font-weight: 700; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 1px; }
+        .member-card:hover small { color: #fff; opacity: 0.8; }
+        .focus-text { font-size: 0.85rem; font-style: italic; opacity: 0.7; max-width: 140px; text-align: right; }
+
+        /* QR AREA - LINK INTEGRATED */
+        .qr-hero { 
+            background: var(--moss); color: white; padding: 80px 40px; border-radius: 24px; 
+            text-align: center; margin-top: 80px; box-shadow: 0 25px 50px rgba(58, 77, 63, 0.4);
+            background-image: radial-gradient(circle at top right, rgba(180, 142, 77, 0.15), transparent);
+        }
+        .qr-wrapper { 
+            background: white; padding: 25px; display: inline-block; border-radius: 20px; 
+            margin: 30px 0; border: 5px solid var(--gold); transition: transform 0.3s ease;
+        }
+        .qr-wrapper:hover { transform: scale(1.05); }
+        .qr-wrapper img { width: 200px; height: 200px; }
+        .cta-btn { 
+            display: inline-block; background: var(--gold); color: white; padding: 16px 40px; 
+            border-radius: 50px; text-decoration: none; font-weight: 700; margin-top: 25px; 
+            transition: 0.3s; text-transform: uppercase; letter-spacing: 1px;
+        }
+        .cta-btn:hover { background: #fff; color: var(--moss); transform: translateY(-3px); }
+
+    </style>
+</head>
+<body>
+
+<header>
+    <span style="letter-spacing: 4px; color: var(--gold); font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">Technical Briefing | Kaizen7</span>
+    <h1>AI-based UFDR Analysis Tool</h1>
+    <p style="color: var(--walnut); max-width: 750px; margin: 0 auto; font-size: 1.1rem; opacity: 0.85;">
+        Transforming raw digital forensic extractions into high-fidelity intelligence through automated neural processing.
+    </p>
+</header>
+
+<div class="container">
+
+    <section class="box">
+        <h2><i class="fas fa-exclamation-triangle"></i> Problem Statement</h2>
+        <p>Current digital investigations are hampered by the manual processing of massive forensic data reports (UFDR), which typically takes 8-12 hours per case. There is a critical need for an automated tool that can ingest these reports and provide sub-second, actionable insights to field investigators.</p>
+    </section>
+
+    <section class="box">
+        <h2><i class="fas fa-microscope"></i> The Approach</h2>
+        <p>Our solution transitions raw mobile extractions into actionable intelligence via an automated, multi-stage AI pipeline:</p>
+        <ul style="margin-left: 25px; margin-top: 15px; color: var(--text);">
+            <li><b>Ingestion:</b> Seamless validation and normalization of data from Cellebrite, Oxygen, and MSAB.</li>
+            <li><b>Analysis:</b> Utilizing LLMs for semantic search and computer vision for multimedia intelligence.</li>
+            <li><b>Resolution:</b> Generating court-admissible reports with full chain-of-custody documentation.</li>
+        </ul>
+    </section>
+
+    <h2><i class="fas fa-layer-group"></i> Forensic Tech Stack</h2>
+    <div class="tech-grid">
+        <div class="tech-tile">
+            <span>Core UI</span>
+            <i class="fab fa-react"></i>
+            <b>React.js</b>
+            <p>Interactive dashboards for case mapping and dynamic artifact filtering.</p>
+        </div>
+        <div class="tech-tile">
+            <span>Logic Controller</span>
+            <i class="fab fa-python"></i>
+            <b>Flask API</b>
+            <p>High-performance backend managing asynchronous file parsing and AI queues.</p>
+        </div>
+        <div class="tech-tile">
+            <span>Neural Engine</span>
+            <i class="fas fa-brain"></i>
+            <b>Gemini 2.5</b>
+            <p>Quantized local LLM for context-aware searching in offline environments.</p>
+        </div>
+        <div class="tech-tile">
+            <span>Storage</span>
+            <i class="fas fa-database"></i>
+            <b>PostgreSQL</b>
+            <p>Structured indexing for millions of forensic rows with relational integrity.</p>
+        </div>
+    </div>
+
+    <h2><i class="fas fa-shield-halved"></i> Key System Capabilities</h2>
+    <div class="info-grid">
+        <div class="feature-item">
+            <h3><i class="fas fa-magnifying-glass-chart"></i> Semantic Intelligence</h3>
+            <p>Beyond keyword matching, our engine understands intent. A query for "illicit transactions" flags relevant chats regardless of slang or specific terminology used.</p>
+            <span class="data-tag">Natural Language Processing</span>
+        </div>
+        <div class="feature-item">
+            <h3><i class="fas fa-eye"></i> Vision Guard</h3>
+            <p>Automated multimedia scanning using YOLOv11 to categorize images. Instantly flags weapons, currency, and identification documents for immediate review.</p>
+            <span class="data-tag">Computer Vision</span>
+        </div>
+        <div class="feature-item">
+            <h3><i class="fas fa-diagram-project"></i> Identity Correlation</h3>
+            <p>Cross-references artifacts (IMEIs, MACs, Emails) against a historical database to reveal hidden links between seemingly unrelated cases.</p>
+            <span class="data-tag">Relational Mapping</span>
+        </div>
+        <div class="feature-item">
+            <h3><i class="fas fa-file-shield"></i> Legal Compliance</h3>
+            <p>Generates SHA-256 verified PDF reports. Every AI insight includes a "Confidence Score" and a direct reference to the raw XML source line.</p>
+            <span class="data-tag">Forensic Integrity</span>
+        </div>
+    </div>
+
+    <h2 style="margin-top: 60px;"><i class="fas fa-user-gear"></i> Development Team</h2>
+    <div class="team-section" id="teamTarget"></div>
+
+    <div class="qr-hero">
+        <h2 style="color: white; justify-content: center; border: none; margin-bottom: 5px;">Project Demonstration</h2>
+        <p style="opacity: 0.9; max-width: 600px; margin: 0 auto;">Scan the code below or click the button to view our technical walkthrough on Google Drive.</p>
+        
+        <div class="qr-wrapper">
+            <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://drive.google.com/file/d/197vbD9lxiUv7nxMnQg8cSZYdU5ZFIPTo/view?usp=sharing" alt="Video Link QR">
+        </div>
+        
+        <br>
+        <a href="https://drive.google.com/file/d/197vbD9lxiUv7nxMnQg8cSZYdU5ZFIPTo/view?usp=sharing" target="_blank" class="cta-btn">
+            <i class="fas fa-play" style="margin-right: 10px;"></i> Watch Video Presentation
+        </a>
+        
+        <div style="font-size: 0.8rem; font-family: 'Fira Code'; opacity: 0.5; margin-top: 30px;">
+            VERIFIED LINK: DRIVE.GOOGLE.COM/FILE/K7-FORENSICS
+        </div>
+    </div>
+
+</div>
+
+<script>
+    const team = [
+        { name: "Shambhavi Kulkarni", role: "Project Lead", focus: "Architecture & Docs" },
+        { name: "Mukatananda Hiremath", role: "ML & Backend", focus: "AI Logic & API" },
+        { name: "Srushti Kulkarni", role: "UI/UX Dev", focus: "Frontend Design" },
+        { name: "Vijayalaxmi Jampani", role: "DB Architect", focus: "Schema Design" },
+        { name: "Swastika Rangdal", role: "Data Scientist", focus: "Preprocessing" },
+        { name: "Nitish Kumar", role: "QA Engineer", focus: "Integrity Testing" }
+    ];
+
+    const target = document.getElementById('teamTarget');
+    team.forEach(m => {
+        target.innerHTML += `
+            <div class="member-card">
+                <div class="member-info">
+                    <small>${m.role}</small>
+                    <b>${m.name}</b>
+                </div>
+                <div class="focus-text">${m.focus}</div>
+            </div>
+        `;
+    });
+</script>
+
+</body>
+</html>
